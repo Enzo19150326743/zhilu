@@ -3,8 +3,12 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
+import hashlib
+import threading
+from collections import OrderedDict
 import json
 import logging
+import os
 import re
 import sqlite3
 
@@ -21,6 +25,8 @@ from app.schemas import (
     TranscriptPayload,
     TranscriptSegment,
 )
+from app.services import text_normalization_service
+from app.services.processing_metrics import measure
 from app.services.text_normalization_service import simplify_text_payload
 from app.services.transcript_identity_service import build_transcript_fingerprint
 
@@ -33,16 +39,31 @@ BILIBILI_BVID_PATTERN = re.compile(r"(BV[a-zA-Z0-9]+)")
 LibraryFilter = Literal["all", "ready", "summarized", "noTranscript"]
 
 
-def _same_content_identity(left_url: str, right_url: str, platform: str) -> bool:
-    """同一稳定视频 ID 下，B 站分 P 仍视为不同内容。"""
-    if platform.lower() not in {"bilibili", "b站"}:
-        return True
-    left_part = parse_qs(urlparse(left_url).query).get("p", ["1"])[0] or "1"
-    right_part = parse_qs(urlparse(right_url).query).get("p", ["1"])[0] or "1"
-    return left_part == right_part
+class ActiveRecordError(ValueError):
+    pass
 
 
-def upsert_library_item(parse_response: ParseResponse) -> None:
+class AmbiguousRecordError(ValueError):
+    pass
+
+
+class TranscriptChangedError(ValueError):
+    pass
+
+
+def record_key(source_url: str) -> str:
+    """按真实存储地址定位单条档案，不把媒体链接放进访问日志。"""
+    return hashlib.sha256(source_url.encode()).hexdigest()
+
+
+def content_key(platform: str, video_id: str, source_url: str) -> str:
+    if platform.lower() in {"bilibili", "b站"}:
+        part = parse_qs(urlparse(source_url).query).get("p", ["1"])[0]
+        return f"bilibili:{video_id}:p={part}"
+    return f"{platform}:{video_id}"
+
+
+def upsert_library_item(parse_response: ParseResponse) -> str:
     """
     保存完整解析结果。
 
@@ -51,7 +72,6 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
     payload = simplify_text_payload(parse_response.model_dump(mode="json"))
     timestamp = _get_now_iso()
     with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
         existing = _find_library_row_for_source_url(connection, parse_response.source_url)
         if existing is None:
             identity_rows = connection.execute(
@@ -65,17 +85,20 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
                 (
                     row
                     for row in identity_rows
-                    if _same_content_identity(
-                        str(row["source_url"]),
-                        parse_response.source_url,
-                        parse_response.video.platform,
-                    )
+                    if content_key(row["platform"], row["video_id"], row["source_url"])
+                    == content_key(parse_response.video.platform, parse_response.video.video_id, parse_response.source_url)
                 ),
                 None,
             )
         storage_source_url = (
             str(existing["source_url"]) if existing is not None else parse_response.source_url
         )
+        if existing is not None and (
+            existing["video_id"] != parse_response.video.video_id
+            or content_key(existing["platform"], existing["video_id"], storage_source_url)
+            != content_key(parse_response.video.platform, parse_response.video.video_id, parse_response.source_url)
+        ):
+            raise ValueError("链接对应的媒体已变化，保留原档案")
         payload["source_url"] = storage_source_url
         summary_status = "none"
         summary_model = None
@@ -94,6 +117,8 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
                 "note_draft",
                 "summary_fallback_reason",
             ):
+                if key in ("transcript", "transcript_variants", "active_transcript_variant") and not existing["has_transcript"]:
+                    continue
                 if key in existing_payload:
                     payload[key] = existing_payload[key]
             existing_video = existing_payload.get("video")
@@ -117,9 +142,10 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
                 summary_model,
                 payload_json,
                 created_at,
-                updated_at
+                updated_at,
+                read_media, read_source, projection_revision
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             ON CONFLICT(source_url) DO UPDATE SET
                 video_id = excluded.video_id,
                 title = excluded.title,
@@ -131,6 +157,9 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
                 summary_status = excluded.summary_status,
                 summary_model = excluded.summary_model,
                 payload_json = excluded.payload_json,
+                read_media = excluded.read_media,
+                read_source = excluded.read_source,
+                projection_revision = COALESCE(library_items.projection_revision, 0) + 1,
                 updated_at = excluded.updated_at
             """,
             (
@@ -147,10 +176,15 @@ def upsert_library_item(parse_response: ParseResponse) -> None:
                 json.dumps(payload, ensure_ascii=False),
                 timestamp,
                 timestamp,
+                *_projection(payload),
             ),
         )
 
 
+    return storage_source_url
+
+
+@measure("save_summary")
 def update_summary_for_source_url(
     source_url: str | None,
     summarize_response: SummarizeResponse,
@@ -162,7 +196,6 @@ def update_summary_for_source_url(
         return False
 
     with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
         row = _find_library_row_for_source_url(connection, source_url)
         if row is None:
             logger.info("library item not found for summary update")
@@ -176,6 +209,14 @@ def update_summary_for_source_url(
             return True
 
         payload = json.loads(str(row["payload_json"]))
+        expected = summarize_response.summary.transcript_fingerprint
+        if expected:
+            current = TranscriptPayload.model_validate(payload["transcript"])
+            if build_transcript_fingerprint(current.plain_text, current.segments) != expected:
+                # 兼容读取时才转换为简体的历史记录。
+                current = TranscriptPayload.model_validate(simplify_text_payload(payload["transcript"]))
+                if build_transcript_fingerprint(current.plain_text, current.segments) != expected:
+                    raise TranscriptChangedError("总结期间正文已改变，已保留最新档案")
         payload["summary"] = summarize_response.summary.model_dump(mode="json")
         payload["mindmap_markdown"] = summarize_response.mindmap_markdown
         payload["mindmap_meta"] = (
@@ -194,6 +235,7 @@ def update_summary_for_source_url(
             SET summary_status = ?,
                 summary_model = ?,
                 payload_json = ?,
+                projection_revision = projection_revision + 1,
                 updated_at = ?
             WHERE source_url = ?
             """,
@@ -230,7 +272,6 @@ def update_transcript_for_source_url(
         else None
     )
     with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
         row = _find_library_row_for_source_url(connection, source_url)
         if row is None:
             logger.info("library item not found for transcript update")
@@ -293,6 +334,8 @@ def update_transcript_for_source_url(
                 summary_status = ?,
                 summary_model = ?,
                 payload_json = ?,
+                read_media = ?, read_source = ?,
+                projection_revision = COALESCE(projection_revision, 0) + 1,
                 updated_at = ?
             WHERE source_url = ?
             """,
@@ -301,6 +344,7 @@ def update_transcript_for_source_url(
                 "none",
                 None,
                 json.dumps(payload, ensure_ascii=False),
+                *_projection(payload),
                 _get_now_iso(),
                 str(row["source_url"]),
             ),
@@ -332,7 +376,6 @@ def update_note_draft_for_source_url(
     serialized_note_draft = simplify_text_payload(note_draft.model_dump(mode="json"))
     persisted_note_draft = NoteDraft.model_validate(serialized_note_draft)
     with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
         row = _find_library_row_for_source_url(connection, source_url)
         if row is None:
             logger.info("library item not found for note draft update")
@@ -344,6 +387,7 @@ def update_note_draft_for_source_url(
             """
             UPDATE library_items
             SET payload_json = ?,
+                projection_revision = projection_revision + 1,
                 updated_at = ?
             WHERE source_url = ?
             """,
@@ -403,60 +447,27 @@ def list_recent_library_items(
     返回最近更新的本地解析记录。
     """
     normalized_limit = max(1, min(limit, MAX_LIBRARY_LIMIT))
-    filter_clauses = {
-        "all": "1 = 1",
-        "ready": """
-            has_transcript = 1
-            AND COALESCE(
-                CASE WHEN json_valid(payload_json)
-                    THEN json_extract(payload_json, '$.video.text_source_type')
-                END,
-                ''
-            ) != 'shownotes'
-            AND summary_status NOT IN ('ai_generated', 'local_fallback')
-        """,
-        "summarized": """
-            has_transcript = 1
-            AND COALESCE(
-                CASE WHEN json_valid(payload_json)
-                    THEN json_extract(payload_json, '$.video.text_source_type')
-                END,
-                ''
-            ) != 'shownotes'
-            AND summary_status IN ('ai_generated', 'local_fallback')
-        """,
-        "noTranscript": """
-            has_transcript = 0
-            OR COALESCE(
-                CASE WHEN json_valid(payload_json)
-                    THEN json_extract(payload_json, '$.video.text_source_type')
-                END,
-                ''
-            ) = 'shownotes'
-        """,
-    }
-    filter_clause = filter_clauses[library_filter]
-    with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
+    with _connect() as connection:
+        fast = _projection_ready(connection)
+        source = "read_source" if fast else _LEGACY_SOURCE
+        fields = "read_media, read_source" if fast else "payload_json"
+        ready = f"has_transcript = 1 AND ({source}) != 'shownotes'"
+        summarized = "summary_status IN ('ai_generated','local_fallback')"
+        condition = {
+            "all": "1",
+            "ready": f"{ready} AND NOT ({summarized})",
+            "summarized": f"{ready} AND {summarized}",
+            "noTranscript": f"has_transcript = 0 OR ({source}) = 'shownotes'",
+        }[library_filter]
+        # 投影列位于大 JSON 之后。覆盖索引避免逐行越过 SQLite 溢出页。
+        table = "library_items INDEXED BY idx_library_recent" if fast else "library_items"
+        if fast:
+            condition = f"projection_revision IS NOT NULL AND ({condition})"
         rows = connection.execute(
-            f"""
-            SELECT video_id,
-                   source_url,
-                   title,
-                   author,
-                   platform,
-                   thumbnail,
-                   duration,
-                   has_transcript,
-                   summary_status,
-                   summary_model,
-                   payload_json,
-                   updated_at
-            FROM library_items
-            WHERE {filter_clause}
-            ORDER BY updated_at DESC
-            LIMIT ?
-            """,
+            f"""SELECT video_id, source_url, title, author, platform, thumbnail, duration,
+                       has_transcript, summary_status, summary_model, {fields}, updated_at
+                FROM {table} WHERE {condition}
+                ORDER BY updated_at DESC, rowid DESC LIMIT ?""",
             (normalized_limit,),
         ).fetchall()
 
@@ -464,50 +475,23 @@ def list_recent_library_items(
 
 
 def get_library_stats() -> LibraryStatsResponse:
-    """
-    返回本地内容库统计信息。
-    """
-    with _connect(immediate=True) as connection:
-        _ensure_schema(connection)
+    with _connect() as connection:
+        source = "read_source" if _projection_ready(connection) else _LEGACY_SOURCE
         row = connection.execute(
-            """
-            SELECT COUNT(*) AS total_items,
-                   SUM(CASE WHEN has_transcript = 1 THEN 1 ELSE 0 END)
-                       AS with_transcript_count,
-                   SUM(CASE WHEN has_transcript = 0 THEN 1 ELSE 0 END)
-                       AS no_transcript_count,
-                   SUM(CASE WHEN has_transcript = 1
-                       AND COALESCE(
-                           CASE WHEN json_valid(payload_json)
-                               THEN json_extract(payload_json, '$.video.text_source_type')
-                           END,
-                           ''
-                       ) != 'shownotes'
-                       AND summary_status IN ('ai_generated', 'local_fallback')
-                       THEN 1 ELSE 0 END) AS summarized_count,
-                   SUM(CASE WHEN summary_status = 'ai_generated' THEN 1 ELSE 0 END)
-                       AS ai_summary_count,
-                   SUM(CASE WHEN summary_status = 'local_fallback' THEN 1 ELSE 0 END)
-                       AS fallback_summary_count,
-                   SUM(CASE WHEN has_transcript = 1
-                       AND COALESCE(
-                           CASE WHEN json_valid(payload_json)
-                               THEN json_extract(payload_json, '$.video.text_source_type')
-                           END,
-                           ''
-                       ) != 'shownotes'
-                       AND summary_status NOT IN ('ai_generated', 'local_fallback')
-                       THEN 1 ELSE 0 END) AS ready_count,
-                   SUM(CASE WHEN has_transcript = 0
-                       OR COALESCE(
-                           CASE WHEN json_valid(payload_json)
-                               THEN json_extract(payload_json, '$.video.text_source_type')
-                           END,
-                           ''
-                       ) = 'shownotes'
-                       THEN 1 ELSE 0 END) AS needs_transcript_count
-            FROM library_items
-            """
+            f"""SELECT COUNT(*) AS total_items,
+                       SUM(has_transcript = 1) AS with_transcript_count,
+                       SUM(has_transcript = 0) AS no_transcript_count,
+                       SUM(ready AND summarized) AS summarized_count,
+                       SUM(summary_status = 'ai_generated') AS ai_summary_count,
+                       SUM(summary_status = 'local_fallback') AS fallback_summary_count,
+                       SUM(ready AND NOT summarized) AS ready_count,
+                       SUM(has_transcript = 0 OR read_source = 'shownotes') AS needs_transcript_count
+                FROM (
+                    SELECT has_transcript, summary_status, {source} AS read_source,
+                           has_transcript = 1 AND ({source}) != 'shownotes' AS ready,
+                           summary_status IN ('ai_generated','local_fallback') AS summarized
+                    FROM library_items
+                )""",
         ).fetchone()
 
     return LibraryStatsResponse(
@@ -522,29 +506,29 @@ def get_library_stats() -> LibraryStatsResponse:
     )
 
 
-def get_library_detail(video_id: str) -> ParseResponse | None:
-    """
-    根据 video_id 读取完整工作台数据。
-    """
+def get_library_detail(video_id: str, record_key: str | None = None) -> ParseResponse | None:
     with _connect() as connection:
-        _ensure_schema(connection)
         row = connection.execute(
             """
             SELECT source_url, payload_json, summary_status, summary_model
             FROM library_items
-            WHERE video_id = ?
+            WHERE video_id = ? AND (? IS NULL OR record_key(source_url) = ?)
             ORDER BY has_transcript DESC,
               CASE summary_status WHEN 'ai_generated' THEN 2 WHEN 'local_fallback' THEN 1 ELSE 0 END DESC,
-              updated_at DESC
+              updated_at DESC, rowid DESC
             LIMIT 1
             """,
-            (video_id,),
+            (video_id, record_key, record_key),
         ).fetchone()
+    return _row_to_parse_response(row) if row is not None else None
 
-    if row is None:
-        return None
 
-    return _row_to_parse_response(row)
+def lookup_content_key(source_url: str) -> str | None:
+    with _connect() as connection:
+        row = _find_library_row_for_source_url(connection, source_url, identity_only=True)
+        if row is not None:
+            return content_key(row["platform"], row["video_id"], row["source_url"])
+    return None
 
 
 def get_library_detail_by_source_url(source_url: str) -> ParseResponse | None:
@@ -552,7 +536,6 @@ def get_library_detail_by_source_url(source_url: str) -> ParseResponse | None:
     根据 URL 读取完整工作台数据，用于避免重复解析同一公开视频。
     """
     with _connect() as connection:
-        _ensure_schema(connection)
         row = _find_library_row_for_source_url(connection, source_url)
 
     if row is None:
@@ -564,72 +547,95 @@ def get_library_detail_by_source_url(source_url: str) -> ParseResponse | None:
 def _find_library_row_for_source_url(
     connection: sqlite3.Connection,
     source_url: str,
+    *,
+    identity_only: bool = False,
 ) -> sqlite3.Row | None:
-    """
-    B 站链接经常携带跟踪 query；精确 URL 未命中时按 BVID 兜底复用同一视频历史。
-    """
+    fields = "source_url, platform, video_id" if identity_only else "*"
     row = connection.execute(
-        """
-        SELECT source_url, payload_json, summary_status, summary_model
-        FROM library_items
-        WHERE source_url = ?
-        """,
-        (source_url,),
+        f"SELECT {fields} FROM library_items WHERE source_url=?", (source_url,)
     ).fetchone()
     if row is not None:
         return row
 
-    video_id = _extract_bilibili_video_id(source_url)
-    if video_id is None:
+    parsed = urlparse(source_url)
+    if not ("." + (parsed.hostname or "")).endswith(".bilibili.com"):
         return None
-
-    rows = connection.execute(
-        """
-        SELECT source_url, payload_json, summary_status, summary_model
-        FROM library_items
-        WHERE video_id = ?
-        ORDER BY updated_at DESC
-        """,
+    match = BILIBILI_BVID_PATTERN.search(parsed.path)
+    if not match:
+        return None
+    video_id = match.group(1)
+    expected = content_key("bilibili", video_id, source_url)
+    for candidate in connection.execute(
+        f"SELECT {fields} FROM library_items WHERE video_id=? ORDER BY updated_at DESC, rowid DESC",
         (video_id,),
-    ).fetchall()
-    return next(
-        (
-            candidate
-            for candidate in rows
-            if _same_content_identity(
-                str(candidate["source_url"]), source_url, "bilibili"
-            )
-        ),
-        None,
-    )
+    ):
+        if content_key(candidate["platform"], video_id, candidate["source_url"]) == expected:
+            return candidate
+    return None
 
 
-def _extract_bilibili_video_id(source_url: str) -> str | None:
-    match = BILIBILI_BVID_PATTERN.search(source_url)
-    return match.group(1) if match else None
+def resolve_legacy_record_key(connection: sqlite3.Connection, source_url: str, video_id: str) -> str:
+    """旧任务没有档案键。无法证明别名匹配时返回原地址的键，让已删除记录返回 404。"""
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_items'"
+    ).fetchone():
+        row = _find_library_row_for_source_url(connection, source_url, identity_only=True)
+        if row is not None and row["video_id"] == video_id:
+            return record_key(row["source_url"])
+        parsed = urlparse(source_url)
+        if not ("." + (parsed.hostname or "")).endswith(".bilibili.com"):
+            matches = connection.execute(
+                "SELECT source_url FROM library_items WHERE video_id=? LIMIT 2", (video_id,)
+            ).fetchall()
+            if len(matches) == 1 and not ("." + (urlparse(matches[0][0]).hostname or "")).endswith(".bilibili.com"):
+                return record_key(matches[0][0])
+    return record_key(source_url)
 
 
-def delete_library_item(video_id: str) -> bool:
-    """
-    删除单条本地历史记录。
-    """
-    with _connect() as connection:
-        _ensure_schema(connection)
-        cursor = connection.execute(
-            "DELETE FROM library_items WHERE video_id = ?",
-            (video_id,),
-        )
-        deleted_count = cursor.rowcount
+def _guard_active_tasks(connection: sqlite3.Connection, source_url: str | None = None) -> None:
+    """与删除共享写事务。待解析的任务也可能通过默认分 P 指向该档案。"""
+    if not connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='processing_tasks'"
+    ).fetchone():
+        return
+    fields = {row[1] for row in connection.execute("PRAGMA table_info(processing_tasks)")}
+    key = "record_key" if "record_key" in fields else "NULL AS record_key"
+    for task in connection.execute(
+        f"SELECT source_url, {key} FROM processing_tasks WHERE status IN ('queued','running','waiting_retry')"
+    ):
+        if source_url is None:
+            raise ActiveRecordError("仍有任务在处理，完成或取消后才能清空档案。")
+        if task["record_key"]:
+            matches = task["record_key"] == record_key(source_url)
+        else:
+            row = _find_library_row_for_source_url(connection, task["source_url"], identity_only=True)
+            matches = row is not None and row["source_url"] == source_url
+        if matches:
+            raise ActiveRecordError("这条档案仍在处理，完成或取消后才能删除。")
 
-    return deleted_count > 0
+
+def delete_library_item(video_id: str, record_key: str | None = None) -> bool:
+    with _connect(immediate=True) as connection:
+        rows = connection.execute(
+            """SELECT source_url FROM library_items WHERE video_id=?
+               AND (? IS NULL OR record_key(source_url)=?) LIMIT 2""",
+            (video_id, record_key, record_key),
+        ).fetchall()
+        if len(rows) > 1:
+            raise AmbiguousRecordError("此视频有多份档案，请选择具体记录。")
+        if not rows:
+            return False
+        _guard_active_tasks(connection, rows[0][0])
+        connection.execute("DELETE FROM library_items WHERE source_url=?", (rows[0][0],))
+        return True
 
 
 def clear_library_items() -> int:
     """
     清空本地内容库历史记录。
     """
-    with _connect() as connection:
-        _ensure_schema(connection)
+    with _connect(immediate=True) as connection:
+        _guard_active_tasks(connection)
         cursor = connection.execute("DELETE FROM library_items")
         deleted_count = cursor.rowcount
 
@@ -638,8 +644,72 @@ def clear_library_items() -> int:
 
 @contextmanager
 def _connect(*, immediate: bool = False) -> Iterator[sqlite3.Connection]:
-    with connect_database(DATABASE_PATH, transaction="immediate" if immediate else "deferred") as connection:
+    # 初始化竞争时先释放读事务，再获取写锁；热读不试图升级锁。
+    mode = "immediate" if immediate else "deferred"
+    with connect_database(DATABASE_PATH, transaction=mode) as connection:
+        connection.create_function("record_key", 1, record_key, deterministic=True)
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='library_projection_v2'"
+        ).fetchone():
+            if not immediate:
+                connection.rollback()
+                connection.execute("BEGIN IMMEDIATE")
+            _ensure_schema(connection)
         yield connection
+
+
+_LEGACY_SOURCE = """COALESCE(CASE WHEN json_valid(payload_json)
+    THEN json_extract(payload_json, '$.video.text_source_type') END, '')"""
+
+
+def _projection(payload: Any) -> tuple[str, str]:
+    video = payload.get("video") if isinstance(payload, dict) else None
+    if not isinstance(video, dict):
+        return "", ""
+    # 筛选沿用未去空格的精确比较，展示沿用 _optional_text。
+    return tuple(value if isinstance(value, str) else "" for value in (
+        video.get("media_type"), video.get("text_source_type")
+    ))
+
+
+def _projection_ready(connection: sqlite3.Connection) -> bool:
+    return os.getenv("LIBRARY_PROJECTION", "1") != "0" and connection.execute(
+        "SELECT 1 FROM library_items WHERE projection_revision IS NULL LIMIT 1"
+    ).fetchone() is None
+
+
+def backfill_library_batch(limit: int = 1) -> int:
+    """在读事务外解析。只接受仍与读取时相同的旧行，失败或中断可重入。"""
+    with _connect() as connection:
+        rows = connection.execute(
+            """SELECT source_url, payload_json FROM library_items
+               WHERE projection_revision IS NULL LIMIT ?""", (max(1, min(8, limit)),)
+        ).fetchall()
+    if not rows:
+        return 0
+    updates = []
+    for url, raw in rows:
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            data = None
+        updates.append((*_projection(data), url, raw))
+    with _connect(immediate=True) as connection:
+        connection.executemany(
+            """UPDATE library_items SET read_media=?, read_source=?, projection_revision=1
+               WHERE source_url=? AND projection_revision IS NULL AND payload_json=?""", updates
+        )
+    return len(rows)
+
+
+def backfill_library(stop: threading.Event) -> None:
+    if os.getenv("LIBRARY_PROJECTION", "1") == "0":
+        return
+    try:
+        while not stop.is_set() and backfill_library_batch():
+            stop.wait(0.01)
+    except (sqlite3.Error, OSError) as error:
+        logger.warning("library metadata migration deferred: %s", type(error).__name__)
 
 
 def _ensure_schema(connection: sqlite3.Connection) -> None:
@@ -676,6 +746,30 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     )
 
 
+    for column, kind in (("read_media", "TEXT"), ("read_source", "TEXT"), ("projection_revision", "INTEGER")):
+        _ensure_optional_column(connection, "library_items", column, f"{column} {kind}")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_library_stats ON library_items(has_transcript, summary_status, read_source)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_library_pending ON library_items(projection_revision) WHERE projection_revision IS NULL"
+    )
+    connection.execute(
+        """CREATE INDEX IF NOT EXISTS idx_library_recent ON library_items(
+               updated_at, video_id, source_url, title, author, platform, thumbnail, duration,
+               has_transcript, summary_status, summary_model, read_media, read_source
+           ) WHERE projection_revision IS NOT NULL"""
+    )
+    # 旧程序只写 JSON，不递增修订号。让读路径立即回退，等下一次启动补齐。
+    connection.execute(
+        """CREATE TRIGGER IF NOT EXISTS library_projection_v2 AFTER UPDATE OF payload_json ON library_items
+           WHEN NEW.projection_revision = OLD.projection_revision
+           BEGIN
+             UPDATE library_items SET projection_revision=NULL WHERE rowid=NEW.rowid;
+           END"""
+    )
+
+
 def _ensure_optional_column(
     connection: sqlite3.Connection,
     table_name: str,
@@ -691,9 +785,14 @@ def _ensure_optional_column(
 
 
 def _row_to_library_item(row: sqlite3.Row) -> LibraryItem:
-    media_type, text_source_type = _extract_media_metadata(row["payload_json"])
+    if "read_media" in row.keys():
+        media_type = _optional_text(row["read_media"])
+        text_source_type = _optional_text(row["read_source"])
+    else:
+        media_type, text_source_type = _extract_media_metadata(row["payload_json"])
 
     return LibraryItem(
+        record_key=record_key(row["source_url"]),
         video_id=str(row["video_id"]),
         source_url=str(row["source_url"]),
         title=str(row["title"]),
@@ -745,20 +844,37 @@ def _row_int(row: sqlite3.Row | None, column_name: str) -> int:
     return int(row[column_name])
 
 
-def _row_to_parse_response(row: sqlite3.Row) -> ParseResponse:
-    raw_payload_json = str(row["payload_json"])
-    payload = json.loads(raw_payload_json)
-    simplified_payload = simplify_text_payload(payload)
-    if simplified_payload != payload:
-        _persist_simplified_payload(str(row["source_url"]), simplified_payload)
-        payload = simplified_payload
+# 只记已验证无需转换的摘要。正文、配置或规则变化时重新核验。
+_normalized: OrderedDict[bytes, None] = OrderedDict()
+_normalized_lock = threading.Lock()
 
+
+def _read_payload(raw: str) -> dict[str, Any]:
+    digest = hashlib.sha256(b"opencc-t2s-v1:" + raw.encode()).digest()
+    payload = json.loads(raw)
+    with _normalized_lock:
+        if digest in _normalized:
+            _normalized.move_to_end(digest)
+            return payload
+    normalized = simplify_text_payload(payload)
+    if normalized == payload and text_normalization_service._SIMPLIFIED_CONVERTER:
+        with _normalized_lock:
+            _normalized[digest] = None
+            if len(_normalized) > 256:
+                _normalized.popitem(last=False)
+    return normalized
+
+
+def _row_to_parse_response(row: sqlite3.Row) -> ParseResponse:
+    payload = _read_payload(str(row["payload_json"]))
     parse_response = _with_transcript_fingerprints(
         _with_summary_highlight_fallbacks(ParseResponse.model_validate(payload))
     )
     return parse_response.model_copy(
         update={
             "is_from_cache": True,
+            "source_url": row["source_url"],
+            "record_key": record_key(row["source_url"]),
             "library_summary_status": str(row["summary_status"]),
             "library_summary_model": (
                 str(row["summary_model"]) if row["summary_model"] is not None else None
@@ -769,8 +885,6 @@ def _row_to_parse_response(row: sqlite3.Row) -> ParseResponse:
 
 def _with_transcript_fingerprints(parse_response: ParseResponse) -> ParseResponse:
     def add_fingerprint(transcript: TranscriptPayload) -> TranscriptPayload:
-        if transcript.fingerprint:
-            return transcript
         return transcript.model_copy(
             update={
                 "fingerprint": build_transcript_fingerprint(
@@ -898,33 +1012,6 @@ def _trim_text(text: str, max_length: int) -> str:
         return normalized_text
 
     return f"{normalized_text[:max_length].rstrip()}..."
-
-
-def _persist_simplified_payload(source_url: str, payload: dict[str, Any]) -> None:
-    """
-    旧记录可能已经落入繁体文本；读取时顺手修正本地库，避免下次仍然返回繁体。
-    """
-    try:
-        with _connect(immediate=True) as connection:
-            _ensure_schema(connection)
-            connection.execute(
-                """
-                UPDATE library_items
-                SET payload_json = ?,
-                    updated_at = ?
-                WHERE source_url = ?
-                """,
-                (
-                    json.dumps(payload, ensure_ascii=False),
-                    _get_now_iso(),
-                    source_url,
-                ),
-            )
-    except (sqlite3.Error, OSError, ValueError) as error:
-        logger.warning(
-            "library simplified payload persist failed: %s",
-            error.__class__.__name__,
-        )
 
 
 def _get_now_iso() -> str:

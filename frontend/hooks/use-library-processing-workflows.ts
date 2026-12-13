@@ -61,7 +61,7 @@ export function useLibraryProcessingWorkflows() {
         normalizeLibraryProcessingWorkflows([
           workflow,
           ...currentWorkflows.filter(
-            (currentWorkflow) => currentWorkflow.videoId !== workflow.videoId
+            (currentWorkflow) => (currentWorkflow.recordKey ?? currentWorkflow.videoId) !== (workflow.recordKey ?? workflow.videoId)
           )
         ])
       );
@@ -69,12 +69,20 @@ export function useLibraryProcessingWorkflows() {
     []
   );
 
+  const markSummarizing = useCallback((sourceUrl: string) => {
+    const mark = (items: LibraryProcessingWorkflow[]) => items.map((workflow) =>
+      workflow.sourceUrl === sourceUrl ? { ...workflow, phase: "summarizing" as const } : workflow
+    );
+    writeStoredWorkflows(mark(readStoredWorkflows()));
+    setWorkflows(mark);
+  }, []);
+
   const finishProcessingWorkflow = useCallback((videoId: string) => {
     setWorkflows((currentWorkflows) =>
-      currentWorkflows.filter((workflow) => workflow.videoId !== videoId)
+      currentWorkflows.filter((workflow) => (workflow.recordKey ?? workflow.videoId) !== videoId)
     );
     setRestoredWorkflows((currentWorkflows) =>
-      currentWorkflows.filter((workflow) => workflow.videoId !== videoId)
+      currentWorkflows.filter((workflow) => (workflow.recordKey ?? workflow.videoId) !== videoId)
     );
   }, []);
 
@@ -84,12 +92,13 @@ export function useLibraryProcessingWorkflows() {
   }, []);
 
   const processingVideoIds = useMemo(
-    () => new Set(workflows.map((workflow) => workflow.videoId)),
+    () => new Set(workflows.map((workflow) => workflow.recordKey ?? workflow.videoId)),
     [workflows]
   );
 
   return {
     beginProcessingWorkflow,
+    markSummarizing,
     clearProcessingWorkflows,
     finishProcessingWorkflow,
     isHydrated,

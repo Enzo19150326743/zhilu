@@ -226,10 +226,11 @@ export function RecentLibrary({
 
           <div className="divide-y divide-[var(--line-ink)]/60">
             {visibleItems.map((item) => {
-              const isActive = activeVideoId === item.video_id;
-              const isCopied = copiedVideoId === item.video_id;
-              const isLoadingItem = loadingVideoId === item.video_id;
-              const isDeleting = deletingVideoId === item.video_id;
+              const identity = item.record_key ?? item.video_id;
+              const isActive = activeVideoId === identity;
+              const isCopied = copiedVideoId === identity;
+              const isLoadingItem = loadingVideoId === identity;
+              const isDeleting = deletingVideoId === identity;
               const isDisabled = disabled || isClearing || isLoadingItem || isDeleting;
 
               return (
@@ -239,7 +240,7 @@ export function RecentLibrary({
                       ? "bg-[var(--accent-soft)]/70 shadow-[inset_4px_0_0_0_var(--accent)]"
                       : ""
                   }`}
-                  key={`${item.video_id}-${item.updated_at}`}
+                  key={identity}
                 >
                   <button
                     aria-label={getLibraryDisplayTitle(item.title)}
@@ -270,7 +271,7 @@ export function RecentLibrary({
                     ) : (
                       getLibraryStatusLabel(
                         item,
-                        processingVideoIds.has(item.video_id)
+                        processingVideoIds.has(identity)
                       )
                     )}
                   </span>

@@ -63,6 +63,9 @@ export function getTranscriptSourceLabel(
   if (correctionStatus === "skipped") {
     return "AI 转写稿 · 原始识别";
   }
+  if (correctionStatus === "partial") {
+    return "AI 转写稿 · 部分校对";
+  }
   if (correctionStatus === "failed") {
     return "AI 转写稿 · 校对失败，已使用原始稿";
   }
@@ -80,6 +83,9 @@ export function getTextSourceHint(
   if (textSourceType === "asr_transcript") {
     if (transcript?.asr_meta?.correction_status === "corrected") {
       return null;
+    }
+    if (transcript?.asr_meta?.correction_status === "partial") {
+      return `已校对 ${transcript.asr_meta.correction_covered ?? 0}/${transcript.segments.length} 段，其余保留原始识别文本。`;
     }
     if (transcript?.asr_meta?.correction_status === "failed") {
       return "自动校对未成功，当前展示原始识别稿。";

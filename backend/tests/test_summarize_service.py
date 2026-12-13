@@ -48,9 +48,10 @@ class SummarizeServiceTests(unittest.TestCase):
         )
         self.assertTrue(response.summary.content_keywords)
         self.assertEqual(response.summary.methods, [])
-        self.assertEqual(response.summary.key_points_title, "内容要点")
-        self.assertTrue(response.summary.content_outline)
-        self.assertTrue(response.summary.content_boundaries)
+        self.assertEqual(response.summary.key_points_title, "原文摘选")
+        self.assertEqual(response.summary.content_outline, [])
+        self.assertEqual(response.summary.content_boundaries, [])
+        self.assertIsNone(response.summary.reflection)
         self.assertEqual(response.summary.personal_relevance, [])
         self.assertEqual(response.summary.related_wikilinks, [])
 
@@ -273,15 +274,10 @@ class SummarizeServiceTests(unittest.TestCase):
         self.assertIn("内容类型：播客", prompt)
         self.assertIn("不是完整逐字稿", prompt)
         self.assertIn("shownotes 只能代表公开内容简介", prompt)
-        self.assertIn('"content_type": "视频或播客"', prompt)
-        self.assertIn('"quotes"', prompt)
-        self.assertIn('"draft_version": "1.2"', prompt)
-        self.assertIn('"content_keywords"', prompt)
-        self.assertIn('"summary_profile"', prompt)
-        self.assertIn('"methods"', prompt)
-        self.assertIn('"deep_dive_sections"', prompt)
-        self.assertIn('"content_boundaries"', prompt)
-        self.assertIn("mindmap_meta", prompt)
+        for field in ["quotes", "points", "why", "refs", "summary_profile", "methods", "reflection"]:
+            self.assertIn(f'"{field}"', prompt)
+        for field in ["content_outline", "content_boundaries", "mindmap_meta", "draft_version"]:
+            self.assertNotIn(field, prompt)
         self.assertNotIn("视频字幕", prompt)
 
     def test_prompt_separates_transcript_from_shownotes_evidence(self) -> None:
@@ -300,7 +296,7 @@ class SummarizeServiceTests(unittest.TestCase):
 
         prompt = _build_deepseek_prompt(request)
 
-        self.assertIn("主要证据：完整校对转写稿", prompt)
+        self.assertIn("主要证据：完整转写稿", prompt)
         self.assertIn("辅助人物与术语信息（shownotes_context）", prompt)
         self.assertIn("辅助节目资料（原始 shownotes）", prompt)
         self.assertIn("quotes 原文摘录只能来自完整转写稿", prompt)
@@ -334,8 +330,8 @@ class SummarizeServiceTests(unittest.TestCase):
 
         for forbidden_term in forbidden_terms:
             self.assertNotIn(forbidden_term, prompt)
-        self.assertIn("单来源通用知识草稿", prompt)
-        self.assertIn("只根据当前媒体元数据和内容文本", prompt)
+        self.assertIn("直接回答本期最值得思考的问题", prompt)
+        self.assertNotIn(request.source_url, prompt)
 
     def test_system_prompt_is_generic_and_requires_json(self) -> None:
         """
@@ -377,7 +373,7 @@ class SummarizeServiceTests(unittest.TestCase):
         system_prompt = post_deepseek.call_args.kwargs["payload"]["messages"][0][
             "content"
         ]
-        self.assertIn("通用知识草稿", system_prompt)
+        self.assertIn("只依据逐字稿", system_prompt)
         self.assertIn("必须返回合法 JSON", system_prompt)
         self.assertNotIn("数字分身", system_prompt)
         self.assertNotIn("私人知识助理", system_prompt)
@@ -486,7 +482,7 @@ class SummarizeServiceTests(unittest.TestCase):
             evidence.transcript_fingerprint,
             response.summary.transcript_fingerprint,
         )
-        self.assertIn(f"[{segment_ids[0]}] 作者：作者先说明结论。", _build_deepseek_prompt(request))
+        self.assertIn("[1] 作者：作者先说明结论。", _build_deepseek_prompt(request))
 
     def test_invalid_or_stale_segment_identifiers_are_not_persisted(self) -> None:
         request = SummarizeRequest(

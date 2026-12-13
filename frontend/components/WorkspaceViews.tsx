@@ -41,6 +41,7 @@ export function WorkbenchWorkspace({
   onBack
 }: WorkbenchWorkspaceProps) {
   const isWideWorkspace = ["transcript", "mindmap"].includes(aiTabsProps.activeTab);
+  const recordId = "source_url" in detail ? detail.source_url : detail.video.video_id;
   const durationMinutes = Math.floor(detail.video.duration / 60);
   const durationSeconds = detail.video.duration % 60;
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -74,7 +75,7 @@ export function WorkbenchWorkspace({
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-            <VideoPreviewCard key={detail.video.video_id} video={detail.video} />
+            <VideoPreviewCard key={recordId} video={detail.video} />
             <div className="min-w-0 flex-1">
               <h1 ref={titleRef} className="line-clamp-2 break-words text-lg font-semibold leading-7 text-[var(--ink)] sm:text-xl [overflow-wrap:anywhere]">
                 {detail.video.title}
@@ -94,7 +95,7 @@ export function WorkbenchWorkspace({
               </p>
             </div>
           </div>
-          <details key={detail.video.video_id} className="group mt-3 sm:ml-12">
+          <details key={recordId} className="group mt-3 sm:ml-12">
             <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-[var(--muted-strong)] hover:text-[var(--accent)]">
               来源与下载
               <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
@@ -108,7 +109,7 @@ export function WorkbenchWorkspace({
               ) : null}
               {isParseResponse(detail) ? (
                 <FormatSelector
-                  key={detail.video.video_id}
+                  key={recordId}
                   formats={detail.formats ?? []}
                   sourceUrl={!detail.is_placeholder ? detail.source_url : null}
                 />
@@ -120,7 +121,7 @@ export function WorkbenchWorkspace({
         </header>
 
         <div className="min-w-0">
-          <AiTabs {...aiTabsProps} />
+          <AiTabs key={recordId} {...aiTabsProps} />
         </div>
       </section>
     </>

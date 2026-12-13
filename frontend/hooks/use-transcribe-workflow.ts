@@ -31,6 +31,8 @@ interface UseTranscribeWorkflowOptions {
     sourceUrl: string;
     startedAt: number;
     videoId: string;
+    recordKey?: string;
+    phase?: "transcribing";
   }) => void;
   finishProcessingWorkflow: (videoId: string) => void;
   isActiveSourceUrl: (sourceUrl: string) => boolean;
@@ -81,10 +83,11 @@ export function useTranscribeWorkflow({
   const waitForRecoveredTranscribeDetail = async (
     videoId: string,
     sourceUrl: string,
-    previousVariantJson: string | null
+    previousVariantJson: string | null,
+    recordKey?: string | null
   ): Promise<ParseResponse | null> =>
     pollForRecoveredValue({
-      fetchValue: () => apiClient.getLibraryDetail(videoId),
+      fetchValue: () => apiClient.getLibraryDetail(videoId, recordKey),
       intervalMs: TRANSCRIBE_RECOVERY_INTERVAL_MS,
       isRecovered: (detail) => {
         const recoveredVariant = detail.transcript;
@@ -136,7 +139,7 @@ export function useTranscribeWorkflow({
       void runSummaryForDetail(updatedDetail);
     } else {
       void refreshLibraryItems().finally(() => {
-        finishProcessingWorkflow(updatedDetail.video.video_id);
+        finishProcessingWorkflow(updatedDetail.record_key ?? updatedDetail.video.video_id);
       });
     }
   };
@@ -193,6 +196,8 @@ export function useTranscribeWorkflow({
 
     const taskId = `${taskVideoId}-${Date.now()}`;
     beginProcessingWorkflow({
+      phase: "transcribing",
+      recordKey: activeDetail.record_key ?? undefined,
       sourceUrl: taskSourceUrl,
       startedAt: Date.now(),
       videoId: taskVideoId
@@ -247,7 +252,8 @@ export function useTranscribeWorkflow({
         const recoveredDetail = await waitForRecoveredTranscribeDetail(
           taskVideoId,
           taskSourceUrl,
-          previousVariantJson
+          previousVariantJson,
+          activeDetail.record_key
         );
         if (recoveredDetail) {
           applyTranscribeSuccess(
@@ -275,7 +281,7 @@ export function useTranscribeWorkflow({
             : task
           )
       );
-      finishProcessingWorkflow(taskVideoId);
+      finishProcessingWorkflow(activeDetail.record_key ?? taskVideoId);
     }
   };
 

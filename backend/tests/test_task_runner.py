@@ -87,7 +87,7 @@ class TaskRunnerTests(unittest.TestCase):
             with (
                 patch("app.services.task_runner.get_library_detail_by_source_url", return_value=detail),
                 patch("app.services.task_runner.parse_and_persist", return_value=detail),
-                patch("app.services.task_runner.get_library_detail", return_value=detail),
+                patch("app.services.task_runner.lookup_content_key", return_value="test:legacy"),
                 patch("app.services.task_runner.check_and_increment_rate_limit", return_value=SimpleNamespace(allowed=True)),
                 patch("app.services.task_runner.summarize_and_persist", return_value=(detail, SimpleNamespace(is_ai_generated=True))) as summarize,
             ):
@@ -223,9 +223,9 @@ class TaskRunnerTests(unittest.TestCase):
             )
             runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
             with (
-                patch("app.services.task_runner.get_library_detail_by_source_url", return_value=None),
+                patch("app.services.task_runner.get_library_detail_by_source_url", side_effect=lambda url: build_detail(url, transcript=True)),
                 patch("app.services.task_runner.parse_and_persist", side_effect=parse),
-                patch("app.services.task_runner.get_library_detail", return_value=None),
+                patch("app.services.task_runner.lookup_content_key", return_value=None),
                 patch("app.services.task_runner.summarize_and_persist", side_effect=lambda detail: (detail, SimpleNamespace(is_ai_generated=True))),
                 patch("app.services.task_runner.check_and_increment_rate_limit", return_value=SimpleNamespace(allowed=True)),
             ):
@@ -297,12 +297,12 @@ class TaskRunnerTests(unittest.TestCase):
             runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
             with (
                 patch("app.services.task_runner.parse_and_persist", side_effect=lambda url: build_detail(url)),
-                patch("app.services.task_runner.get_library_detail_by_source_url", return_value=None),
-                patch("app.services.task_runner.get_library_detail", return_value=None),
+                patch("app.services.task_runner.get_library_detail_by_source_url", side_effect=build_detail),
+                patch("app.services.task_runner.lookup_content_key", return_value=None),
                 patch("app.services.task_runner.resolve_transcription_media", side_effect=lambda source_url: (source_url, None, None)),
                 patch("app.services.task_runner.prepare_transcription_media", side_effect=timed("download", 0.03, prepared)),
                 patch("app.services.task_runner.recognize_transcription_media", side_effect=timed("recognize", 0.05, recognized)),
-                patch("app.services.task_runner.finalize_transcription", return_value=SimpleNamespace()),
+                patch("app.services.task_runner.finalize_transcription", return_value=SimpleNamespace(transcript=TranscriptPayload(segments=[], plain_text="正文"))),
                 patch("app.services.task_runner.persist_transcription", side_effect=lambda detail, _response: build_detail(detail.source_url, transcript=True)),
                 patch("app.services.task_runner.summarize_and_persist", side_effect=lambda detail: (detail, SimpleNamespace(is_ai_generated=True))),
                 patch("app.services.task_runner.check_and_increment_rate_limit", return_value=SimpleNamespace(allowed=True)),

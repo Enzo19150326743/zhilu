@@ -41,6 +41,7 @@ def extract_shownotes_context(
 
     try:
         response_payload = post_deepseek_chat_completion(
+            operation="shownotes",
             api_key=ai_settings.api_key,
             base_url=ai_settings.base_url,
             payload=_build_request_payload(

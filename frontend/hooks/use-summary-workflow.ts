@@ -19,6 +19,7 @@ type WorkbenchTab = "summary" | "mindmap" | "qa" | "transcript";
 interface UseSummaryWorkflowOptions {
   activeSourceUrl: string | null;
   isTaskSourceActive: (sourceUrl: string) => boolean;
+  markSummarizing: (sourceUrl: string) => void;
   onProcessingFinished: (videoId: string) => void;
   refreshLibraryItems: () => Promise<void>;
   setActiveTab: Dispatch<SetStateAction<WorkbenchTab>>;
@@ -28,6 +29,7 @@ interface UseSummaryWorkflowOptions {
 export function useSummaryWorkflow({
   activeSourceUrl,
   isTaskSourceActive,
+  markSummarizing,
   onProcessingFinished,
   refreshLibraryItems,
   setActiveTab,
@@ -97,6 +99,8 @@ export function useSummaryWorkflow({
     }
 
     try {
+      // 在请求前同步落下标记。刷新后只恢复读取，不重放结果未知的付费请求。
+      markSummarizing(taskSourceUrl);
       const response = await apiClient.summarizeVideo({
         source_url: taskSourceUrl,
         transcript_plain_text: taskTranscript.plain_text,
@@ -106,6 +110,10 @@ export function useSummaryWorkflow({
         media_type: getMediaType(taskVideo),
         text_source_type: getTextSourceType(taskVideo)
       });
+      if (!response.is_ai_generated && isParseResponse(summaryDetail)
+          && summaryDetail.library_summary_status === "ai_generated") {
+        throw new Error("本次生成未成功，已保留原有 AI 总结。");
+      }
       const taskMessage = getSummaryTaskMessage(response);
 
       setSummaryTasks((currentTasks) =>
@@ -180,7 +188,7 @@ export function useSummaryWorkflow({
       }
       await refreshLibraryItems();
     } finally {
-      onProcessingFinished(taskVideoId);
+      onProcessingFinished(isParseResponse(summaryDetail) ? summaryDetail.record_key ?? taskVideoId : taskVideoId);
     }
   };
 

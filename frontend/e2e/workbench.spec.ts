@@ -155,7 +155,7 @@ test("总结观点可核对原文并带入就地追问", async ({ page }) => {
   await expect(page.getByText("用于验证导图工具提示位置。", { exact: true }).first()).toBeVisible();
   await evidenceButton.click();
   await expect(page.getByRole("heading", { name: "原文依据", exact: true })).toBeVisible();
-  await expect(page.getByText("不代表外部事实已核实", { exact: false })).toBeVisible();
+  await expect(page.getByRole("complementary").filter({ hasText: "原文依据" })).toContainText("用于验证导图工具提示位置。");
 
   await page.getByRole("button", { name: "追问这条", exact: true }).click();
   const questionInput = page.getByRole("textbox", { name: "使用快速模式向内容提问..." });
@@ -281,4 +281,40 @@ test("窄屏首页不溢出且工作台四个内容标签都可直接操作", as
     await expect(page.getByRole("button", { name: "导出知识稿", exact: true })).toBeInViewport();
   }
   expect(browserErrors).toEqual([]);
+});
+
+test("同一视频按分 P 打开，观点解释和篇末启发各出现一次", async ({ page }) => {
+  const errors = watchBrowserErrors(page);
+  await installApiMocks(page);
+  const rows = ["1", "2"].map((part) => ({
+    ...summarizedItem,
+    source_url: summarizedItem.source_url + "?p=" + part,
+    record_key: "part" + part, title: "独立档案" + part
+  }));
+  await page.route("**/api/library/recent**", (route) => json(route, { success: true, items: rows }));
+  await page.route("**/api/library/summarized-item?record_key=*", (route) => {
+    const key = new URL(route.request().url()).searchParams.get("record_key");
+    const row = rows.find((item) => item.record_key === key)!;
+    return json(route, {
+      ...summarizedDetail,
+      record_key: row.record_key,
+      source_url: row.source_url,
+      video: { ...summarizedDetail.video, title: row.title },
+      summary: {
+        ...summarizedDetail.summary,
+        draft_version: "1.3",
+        point_explanations: ["这里是" + row.title + "的论据。"],
+        reflection: "把这个判断用在下一次比较上。",
+        content_boundaries: ["旧栏目"],
+        content_outline: ["旧脉络"]
+      }
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "独立档案2", exact: true }).click();
+  await expect(page.getByText("这里是独立档案2的论据。")).toBeVisible();
+  await expect(page.getByText("启发与判断 · AI", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("旧栏目")).toHaveCount(0);
+  await expect(page.getByText("旧脉络")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

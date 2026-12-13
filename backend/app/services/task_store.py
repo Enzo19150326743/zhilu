@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
+import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,10 +14,14 @@ from typing import Any, Iterator
 
 from app.database import connect_database
 from app.paths import DATABASE_PATH
+from app.services.library_service import resolve_legacy_record_key
 
 ACTIVE_STATUSES = ("queued", "running", "waiting_retry")
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 MAX_ACTIVE_TASKS = 49
+_SNAPSHOT_FIELDS = """t.id, t.source_url, t.status, t.stage, t.title, t.author, t.platform,
+    t.thumbnail, t.video_id, t.record_key, t.error_code, t.error_message, t.warning,
+    t.updated_at, t.created_at, i.input_index, i.cancelled_at"""
 
 
 class TaskStoreError(Exception):
@@ -49,7 +54,14 @@ def _processing_settings(settings: dict[str, Any]) -> dict[str, Any]:
 class TaskStore:
     def __init__(self, database_path: Path = DATABASE_PATH):
         self.database_path = Path(database_path)
+        self.wakeup = threading.Event()
         self.initialize()
+
+    @contextmanager
+    def _submission(self) -> Iterator[sqlite3.Connection]:
+        with self.connect(immediate=True) as connection:
+            yield connection
+        self.wakeup.set()
 
     @contextmanager
     def connect(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
@@ -95,6 +107,13 @@ class TaskStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS task_media (
+                    task_id TEXT NOT NULL REFERENCES processing_tasks(id),
+                    attempt TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    identity TEXT NOT NULL,
+                    PRIMARY KEY (task_id, attempt, name)
+                );
                 CREATE INDEX IF NOT EXISTS idx_processing_tasks_active
                     ON processing_tasks(status, updated_at);
                 CREATE INDEX IF NOT EXISTS idx_processing_tasks_identity
@@ -113,6 +132,8 @@ class TaskStore:
                 if statement.strip():
                     connection.execute(statement)
             self._migrate_task_settings(connection)
+            if not any(row["name"] == "record_key" for row in connection.execute("PRAGMA table_info(processing_tasks)")):
+                connection.execute("ALTER TABLE processing_tasks ADD COLUMN record_key TEXT")
 
     @staticmethod
     def _migrate_task_settings(connection: sqlite3.Connection) -> None:
@@ -167,7 +188,7 @@ class TaskStore:
         settings_hash = _hash(_stable_json(identity_settings))
         request_hash = _hash(_stable_json({"urls": unique_urls, "settings": identity_settings}))
         timestamp = _now()
-        with self.connect(immediate=True) as connection:
+        with self._submission() as connection:
             existing = connection.execute(
                 "SELECT id, request_hash FROM processing_batches WHERE client_request_id = ?",
                 (client_request_id,),
@@ -185,7 +206,7 @@ class TaskStore:
             for url in unique_urls:
                 row = connection.execute(
                     """
-                    SELECT * FROM processing_tasks
+                    SELECT id FROM processing_tasks
                     WHERE normalized_url = ? AND settings_hash = ?
                       AND status IN ('queued', 'running', 'waiting_retry')
                     ORDER BY created_at LIMIT 1
@@ -264,16 +285,25 @@ class TaskStore:
             result["checkpoint"] = json.loads(str(row["checkpoint_json"]))
             return result
 
+    def retry_delay(self) -> float | None:
+        with self.connect() as connection:
+            deadline = connection.execute(
+                "SELECT MIN(julianday(next_attempt_at)) FROM processing_tasks WHERE status='waiting_retry'"
+            ).fetchone()[0]
+            if deadline is None:
+                return None
+            return max(0.0, (deadline - connection.execute("SELECT julianday('now')").fetchone()[0]) * 86400)
+
     def promote_due_retries(self) -> int:
         with self.connect(immediate=True) as connection:
             return connection.execute(
                 """UPDATE processing_tasks SET status='queued', next_attempt_at=NULL, updated_at=?
-                   WHERE status='waiting_retry' AND next_attempt_at IS NOT NULL AND next_attempt_at<=?""",
+                   WHERE status='waiting_retry' AND next_attempt_at IS NOT NULL AND julianday(next_attempt_at)<=julianday(?)""",
                 (_now(), _now()),
             ).rowcount
 
     def defer_until(self, task_id: str, token: str, next_attempt_at: str, message: str) -> bool:
-        with self.connect(immediate=True) as connection:
+        with self._submission() as connection:
             return bool(connection.execute(
                 """UPDATE processing_tasks SET status='waiting_retry', next_attempt_at=?,
                    error_code='RATE_LIMIT_WAIT', error_message=?, execution_token=NULL, updated_at=?
@@ -283,7 +313,7 @@ class TaskStore:
 
     def update_running(self, task_id: str, token: str, **changes: Any) -> bool:
         allowed = {
-            "stage", "status", "checkpoint_json", "video_id", "content_key",
+            "stage", "status", "checkpoint_json", "video_id", "content_key", "record_key",
             "title", "author", "platform", "thumbnail", "error_code",
             "error_message", "warning", "next_attempt_at",
         }
@@ -304,6 +334,7 @@ class TaskStore:
             changed = connection.execute(
                 """
                 UPDATE processing_tasks SET status='succeeded', stage='done', warning=?,
+                    checkpoint_json=json_remove(checkpoint_json, '$.ai_inflight'),
                     execution_token=NULL, updated_at=?
                 WHERE id=? AND execution_token=? AND status='running'
                 """,
@@ -348,7 +379,7 @@ class TaskStore:
             return uncertain + recovered
 
     def cancel(self, task_id: str, batch_id: str) -> None:
-        with self.connect(immediate=True) as connection:
+        with self._submission() as connection:
             timestamp = _now()
             changed = connection.execute(
                 """UPDATE processing_batch_items SET cancelled_at=COALESCE(cancelled_at, ?)
@@ -369,7 +400,7 @@ class TaskStore:
                 )
 
     def retry(self, task_id: str, batch_id: str) -> None:
-        with self.connect(immediate=True) as connection:
+        with self._submission() as connection:
             row = connection.execute(
                 "SELECT status FROM processing_tasks WHERE id=?", (task_id,)
             ).fetchone()
@@ -408,14 +439,14 @@ class TaskStore:
             if batch is None:
                 return None
             items = connection.execute(
-                """
-                SELECT t.*, i.input_index, i.cancelled_at
+                f"""
+                SELECT {_SNAPSHOT_FIELDS}
                 FROM processing_batch_items i JOIN processing_tasks t ON t.id=i.task_id
                 WHERE i.batch_id=? ORDER BY i.input_index
                 """,
                 (batch_id,),
             ).fetchall()
-            return self._batch_snapshot(batch, items)
+            return self._batch_snapshot(batch, items, connection)
 
     def list_batches(self, limit: int = 10) -> dict[str, Any]:
         with self.connect() as connection:
@@ -425,7 +456,7 @@ class TaskStore:
             summaries = []
             for batch in batches:
                 items = connection.execute(
-                    """SELECT t.*, i.input_index, i.cancelled_at FROM processing_batch_items i
+                    f"""SELECT {_SNAPSHOT_FIELDS} FROM processing_batch_items i
                        JOIN processing_tasks t ON t.id=i.task_id WHERE i.batch_id=?""",
                     (batch["id"],),
                 ).fetchall()
@@ -437,14 +468,16 @@ class TaskStore:
             active = int(connection.execute(
                 "SELECT COUNT(*) FROM processing_tasks WHERE status IN ('queued','running','waiting_retry')"
             ).fetchone()[0])
-            active_video_ids = [
-                str(row[0])
-                for row in connection.execute(
-                    """SELECT DISTINCT video_id FROM processing_tasks
-                       WHERE status IN ('queued','running','waiting_retry') AND video_id IS NOT NULL"""
-                ).fetchall()
-            ]
-            return {"active_task_count": active, "active_video_ids": active_video_ids, "batches": summaries}
+            identities = connection.execute(
+                """SELECT DISTINCT video_id, record_key FROM processing_tasks
+                   WHERE status IN ('queued','running','waiting_retry') AND video_id IS NOT NULL"""
+            ).fetchall()
+            return {
+                "active_task_count": active,
+                "active_video_ids": list(dict.fromkeys(row[0] for row in identities)),
+                "active_record_keys": [row[1] for row in identities if row[1]],
+                "batches": summaries,
+            }
 
     def get_task_item(self, task_id: str, batch_id: str) -> dict[str, Any]:
         batch = self.get_batch(batch_id)
@@ -457,7 +490,7 @@ class TaskStore:
     def get_task(self, task_id: str) -> dict[str, Any]:
         with self.connect() as connection:
             row = connection.execute(
-                """SELECT t.*, i.input_index, i.cancelled_at FROM processing_tasks t
+                f"""SELECT {_SNAPSHOT_FIELDS} FROM processing_tasks t
                    LEFT JOIN processing_batch_items i ON i.task_id=t.id
                    WHERE t.id=? ORDER BY i.cancelled_at IS NULL DESC, i.created_at LIMIT 1""",
                 (task_id,),
@@ -465,24 +498,12 @@ class TaskStore:
             if row is None:
                 raise TaskStoreError("TASK_NOT_FOUND", "没有找到这条任务。", 404)
             fake_batch = {"id": "", "client_request_id": "", "created_at": row["created_at"]}
-            return self._batch_snapshot(fake_batch, [row])["items"][0]
-
-    def has_active_tasks(self, *, video_id: str | None = None) -> bool:
-        with self.connect() as connection:
-            if video_id is None:
-                row = connection.execute(
-                    "SELECT 1 FROM processing_tasks WHERE status IN ('queued','running','waiting_retry') LIMIT 1"
-                ).fetchone()
-            else:
-                row = connection.execute(
-                    """SELECT 1 FROM processing_tasks WHERE video_id=?
-                       AND status IN ('queued','running','waiting_retry') LIMIT 1""",
-                    (video_id,),
-                ).fetchone()
-            return row is not None
+            return self._batch_snapshot(fake_batch, [row], connection)["items"][0]
 
     @staticmethod
-    def _batch_snapshot(batch: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]:
+    def _batch_snapshot(
+        batch: sqlite3.Row, rows: list[sqlite3.Row], connection: sqlite3.Connection | None = None,
+    ) -> dict[str, Any]:
         items = []
         counts = {"active": 0, "succeeded": 0, "failed": 0, "cancelled": 0}
         for row in rows:
@@ -492,7 +513,11 @@ class TaskStore:
                 counts["active"] += 1
             elif status in counts:
                 counts[status] += 1
+            key = row["record_key"]
+            if connection is not None and row["video_id"] and not key:
+                key = resolve_legacy_record_key(connection, row["source_url"], row["video_id"])
             items.append({
+                "record_key": key,
                 "task_id": row["id"], "input_index": row["input_index"],
                 "source_url": row["source_url"], "status": status, "stage": row["stage"],
                 "title": row["title"], "author": row["author"], "platform": row["platform"],

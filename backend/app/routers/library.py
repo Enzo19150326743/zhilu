@@ -20,6 +20,8 @@ from app.schemas import (
     ParseResponse,
 )
 from app.services.library_service import (
+    ActiveRecordError,
+    AmbiguousRecordError,
     clear_library_items,
     delete_library_item,
     get_library_detail,
@@ -31,7 +33,6 @@ from app.services.obsidian_export_service import (
     ObsidianExportError,
     export_obsidian_note,
 )
-from app.services.task_runner import get_task_store
 from app.services.url_normalization_service import normalize_public_video_url
 
 
@@ -145,20 +146,20 @@ def clear_local_library() -> LibraryClearResponse:
     """
     清空本地内容库历史记录。
     """
-    if get_task_store().has_active_tasks():
-        raise HTTPException(
-            status_code=409,
-            detail={"success": False, "error_code": "ACTIVE_TASKS_EXIST", "message": "仍有批量任务在处理，完成或取消后才能清空档案。"},
-        )
-    return LibraryClearResponse(deleted_count=clear_library_items())
+    try:
+        return LibraryClearResponse(deleted_count=clear_library_items())
+    except ActiveRecordError as error:
+        raise HTTPException(status_code=409, detail={
+            "success": False, "error_code": "ACTIVE_TASKS_EXIST", "message": str(error),
+        }) from error
 
 
 @router.get("/api/library/{video_id}", response_model=ParseResponse)
-def get_library_item(video_id: str) -> ParseResponse:
+def get_library_item(video_id: str, record_key: str | None = None) -> ParseResponse:
     """
     返回本地内容库中的完整工作台数据。
     """
-    detail = get_library_detail(video_id)
+    detail = get_library_detail(video_id, record_key)
     if detail is None:
         raise HTTPException(
             status_code=404,
@@ -173,16 +174,20 @@ def get_library_item(video_id: str) -> ParseResponse:
 
 
 @router.delete("/api/library/{video_id}", response_model=LibraryDeleteResponse)
-def delete_library_history_item(video_id: str) -> LibraryDeleteResponse:
+def delete_library_history_item(video_id: str, record_key: str | None = None) -> LibraryDeleteResponse:
     """
     删除本地内容库中的单条历史记录。
     """
-    if get_task_store().has_active_tasks(video_id=video_id):
-        raise HTTPException(
-            status_code=409,
-            detail={"success": False, "error_code": "ACTIVE_TASK_EXISTS", "message": "这条档案仍在处理，完成或取消后才能删除。"},
-        )
-    deleted = delete_library_item(video_id)
+    try:
+        deleted = delete_library_item(video_id, record_key)
+    except ActiveRecordError as error:
+        raise HTTPException(status_code=409, detail={
+            "success": False, "error_code": "ACTIVE_TASK_EXISTS", "message": str(error),
+        }) from error
+    except AmbiguousRecordError as error:
+        raise HTTPException(status_code=409, detail={
+            "success": False, "error_code": "AMBIGUOUS_LIBRARY_ITEM", "message": str(error),
+        }) from error
     if not deleted:
         raise HTTPException(
             status_code=404,

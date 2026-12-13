@@ -132,3 +132,15 @@ OBSIDIAN_EXPORT_SUBDIR=知录知识稿
 ```
 
 默认只下载 `.md`。直接写入 Vault 需要显式开启，并填写本机目录。详见 [Obsidian 导出说明](./obsidian-export.md)。
+
+## 任务恢复和本地性能
+
+| 环境变量 | 默认 | 行为 |
+|---|---|---|
+| `ASR_CORRECTION_MAX_REQUESTS` | 96 | 单次校对或用户明确续跑的请求上限，范围 1–512。每次校对请求只发一次 |
+| `ASR_CORRECTION_MAX_DEPTH` | 8 | 从单个原始块算起的拆分深度，范围 0–12 |
+| `LIBRARY_PROJECTION` | 1 | 设为 0 停止后台回填，列表和统计改读 JSON。附加列、索引和写入维护继续保留 |
+| `PROCESSING_METRICS` | 1 | 设为 0 并重启，关闭进程内阶段统计 |
+| `TASK_MEDIA_RETENTION_SECONDS` | 未设置 | 默认不删除。显式设为 0–999999999 秒后，新机制登记的任务音频可在成功并过期后永久删除。0 表示立即到期 |
+
+变更后重启后端。清理前可在本机用 `task_media.sweep(store, task_root, preview=True)` 预览数量。预览只计符合条件的已登记源文件和标准化 WAV。默认保留会占用磁盘，失败、暂停和结果未知的任务继续保留。取消配置只能停止后续清理，无法恢复已删除的文件。历史临时文件、手动下载和 Vault 不纳入扫描。

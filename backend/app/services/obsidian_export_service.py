@@ -9,6 +9,7 @@ from app.schemas import (
     ParseResponse,
     SummaryHighlight,
 )
+from app.services.processing_metrics import measure
 from app.services.library_service import get_library_detail_by_source_url
 from app.services.summarize_service import UNIVERSAL_KNOWLEDGE_DRAFT_VERSION
 
@@ -36,6 +37,7 @@ PLATFORM_LABELS = {
 DEFAULT_EXPORT_SUBDIR = "知录知识稿"
 
 
+@measure("export")
 def export_obsidian_note(
     source_url: str,
     include_full_text: bool = False,
@@ -86,30 +88,35 @@ def build_obsidian_markdown(
     # NOTE: 深入区块由 AI 按文本证据决定，导出时直接保留其具体标题，
     # 不再包裹一个没有信息量的固定“结构化分析”标题。
     content_structure = _format_content_structure(detail)
-    sections = [
-        frontmatter,
-        f"# {video.title}",
-        "## 一句话结论",
-        summary.tldr,
-        f"## {summary.key_points_title or '内容要点'}",
-        _format_markdown_list(summary.key_points),
-    ]
+    article = summary.draft_version == UNIVERSAL_KNOWLEDGE_DRAFT_VERSION
+    sections = [frontmatter, f"# {video.title}"]
+    if article:
+        sections.append(summary.tldr)
+        for index, claim in enumerate(summary.key_points):
+            if index < len(summary.point_explanations):
+                sections.extend([f"## {claim}", summary.point_explanations[index]])
+            else:
+                sections.append(f"> {claim}")
+    else:
+        sections.extend([
+            "## 一句话结论", summary.tldr,
+            f"## {summary.key_points_title or '内容要点'}",
+            _format_markdown_list(summary.key_points),
+        ])
     methods = _format_methods(detail)
     if methods:
         sections.extend([f"## {summary.method_title or '可借鉴的方法'}", methods])
     content_outline = _format_content_outline(detail)
-    if content_outline:
+    if content_outline and not article:
         sections.extend(["## 内容脉络", content_outline])
     if content_structure:
         sections.append(content_structure)
+    if summary.reflection:
+        sections.extend(["## 启发与判断 · AI", summary.reflection])
     if confirmed_highlights:
         sections.extend(["## 我的整理", _format_highlights(confirmed_highlights)])
-    sections.extend(
-        [
-            "## 内容边界与待核实信息",
-            _format_content_boundaries(detail, include_full_text),
-        ]
-    )
+    if not article:
+        sections.extend(["## 内容边界与待核实信息", _format_content_boundaries(detail, include_full_text)])
 
     return "\n\n".join(section.strip() for section in sections if section.strip()) + "\n"
 
@@ -117,7 +124,7 @@ def build_obsidian_markdown(
 def _build_frontmatter(detail: ParseResponse) -> str:
     video = detail.video
     values: dict[str, object] = {
-        "草稿版本": UNIVERSAL_KNOWLEDGE_DRAFT_VERSION,
+        "草稿版本": UNIVERSAL_KNOWLEDGE_DRAFT_VERSION if detail.summary.draft_version == UNIVERSAL_KNOWLEDGE_DRAFT_VERSION else "1.2",
         "标题": video.title,
         "内容类型": _infer_content_type(detail),
         "平台": PLATFORM_LABELS.get(video.platform, video.platform),

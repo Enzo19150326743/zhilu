@@ -15,9 +15,10 @@ from app.schemas import (
 )
 from app.services.asr_service import transcribe_media_audio
 from app.services.correction_term_service import CorrectionTermError, record_term_usage
-from app.services.deepseek_client import DeepSeekOutputTruncatedError
+from app.services.deepseek_client import AiResultUncertain, DeepSeekOutputTruncatedError
 from app.services.library_service import (
     get_library_detail_by_source_url,
+    TranscriptChangedError,
     update_summary_for_source_url,
     update_transcript_for_source_url,
 )
@@ -64,6 +65,11 @@ def summarize_video(
     try:
         with AI_WORK_SLOTS:
             summarize_response = summarize_transcript(summarize_request)
+    except AiResultUncertain as error:
+        raise HTTPException(status_code=502, detail={
+            "success": False, "error_code": "AI_RESULT_UNCERTAIN",
+            "message": "请求中断，无法确认是否已计费。请确认后再手动重试。",
+        }) from error
     except DeepSeekOutputTruncatedError as error:
         logger.warning("AI summary output truncated")
         raise HTTPException(
@@ -82,6 +88,10 @@ def summarize_video(
             summarize_request.source_url,
             summarize_response,
         )
+    except TranscriptChangedError as error:
+        raise HTTPException(status_code=409, detail={
+            "success": False, "error_code": "TRANSCRIPT_CHANGED", "message": str(error),
+        }) from error
     except (sqlite3.Error, OSError, ValueError) as error:
         logger.warning(
             "library summary update failed: %s",
@@ -287,6 +297,9 @@ def _hydrate_summarize_request_from_library(
         return summarize_request
 
     updates: dict[str, object] = {}
+    if (not summarize_request.transcript_segments
+            and summarize_request.transcript_plain_text == detail.transcript.plain_text):
+        updates["transcript_segments"] = detail.transcript.segments
     if detail.shownotes_plain_text:
         updates["shownotes_plain_text"] = detail.shownotes_plain_text
     if detail.shownotes_context is not None:

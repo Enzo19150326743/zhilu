@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 
@@ -23,7 +23,8 @@ from app.services.douyin_service import (
     is_douyin_url,
 )
 from app.services.library_service import (
-    get_library_detail,
+    content_key,
+    record_key,
     get_library_detail_by_source_url,
     update_summary_for_source_url,
     update_transcript_for_source_url,
@@ -95,10 +96,8 @@ def parse_and_persist(source_url: str) -> ParseResponse:
     detail = parse_media_source(source_url)
     if cached is not None:
         detail = merge_refreshed_xiaohongshu_detail(cached, detail)
-    upsert_library_item(detail)
-    persisted = get_library_detail_by_source_url(detail.source_url)
-    if persisted is None:
-        persisted = get_library_detail(detail.video.video_id)
+    storage_url = upsert_library_item(detail)
+    persisted = get_library_detail_by_source_url(storage_url)
     if persisted is None:
         raise RuntimeError("解析结果未能写入本地内容库")
     return persisted
@@ -180,14 +179,10 @@ def summarize_and_persist(detail: ParseResponse) -> tuple[ParseResponse, Summari
 
 
 def task_identity(detail: ParseResponse) -> dict[str, Any]:
-    content_key = f"{detail.video.platform}:{detail.video.video_id}"
-    if detail.video.platform.lower() in {"bilibili", "b站"}:
-        part = parse_qs(urlparse(detail.source_url).query).get("p", [""])[0]
-        if part:
-            content_key = f"{content_key}:p={part}"
     return {
         "video_id": detail.video.video_id,
-        "content_key": content_key,
+        "record_key": record_key(detail.source_url),
+        "content_key": content_key(detail.video.platform, detail.video.video_id, detail.source_url),
         "title": detail.video.title,
         "author": detail.video.author,
         "platform": detail.video.platform,

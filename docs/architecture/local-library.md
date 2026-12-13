@@ -42,3 +42,11 @@ B 站查询会按 BVID 辅助定位，但分 P 必须一致。写回使用数据
 ## 验证
 
 重点运行 `test_library_service.py`、`test_task_store.py`、`test_task_runner.py`、`test_correction_term_service.py` 和 `test_processing_service.py`，覆盖长稿写回、并发阶段保存、恢复、内容身份及刷新保留规则。测试使用隔离数据库。
+
+## 档案定位与列表
+
+列表、详情和任务结果返回 `record_key`。详情和单条删除在原路径追加同名查询参数。键由实际存储地址计算。B 站默认分 P 与 p=1 共用内容锁，播放定位保留在链接中。不带键的旧删除请求匹配多条时返回 409 和 `AMBIGUOUS_LIBRARY_ITEM`。删除和活跃任务检查共用写事务。
+
+详情兼容转换只在内存中完成，不因读取覆盖用户整理。进程最多记住 256 个已验证无需转换的载荷摘要。正文、笔记或规则版本变化会重新核验。总结写回时复核当前转写指纹。
+
+`read_source` 和 `read_media` 来自事务内最终稿。旧写入触发器将 `projection_revision` 置空，任一行未完成时全表回退到原 JSON 读取。后台逐条在锁外解析，再按原载荷条件写入，中断后可续。筛选使用原始字符串，展示时清理两侧空白。同秒按 rowid 倒序。附加索引需要独立磁盘空间，停用方式见[配置说明](../configuration.md)。

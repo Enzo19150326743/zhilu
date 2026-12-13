@@ -1,17 +1,20 @@
+import hashlib
 import json
 import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from app.schemas import TranscribeContextSettings, TranscriptPayload, TranscriptSegment
 from app.services.ai_settings import load_ai_settings
 from app.services.deepseek_client import (
+    AiResultUncertain,
     DeepSeekClientError,
     post_deepseek_chat_completion,
 )
+from app.services.processing_metrics import count
 from app.services.text_normalization_service import to_simplified_chinese
 from app.services.transcribe_context_service import (
     build_correction_context_lines,
@@ -59,6 +62,8 @@ class TranscriptCorrectionResult:
     status: str
     model: str | None
     speaker_label_status: str | None = None
+    covered: int = 0
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +75,19 @@ class CorrectedSegment:
 
 
 class CorrectionPayloadTruncatedError(ValueError):
-    """校对返回内容被截断或不是完整 JSON。"""
+    """供应商明确报告输出长度不足。"""
+
+
+class MalformedCorrectionError(ValueError):
+    """未取得完整 JSON，不能无限假定是长度不足。"""
+
+
+@dataclass
+class CorrectionProgress:
+    """每次外呼前和响应校验后分别持久化，回调失败立即停止。"""
+
+    state: dict
+    save: Callable[[bool], None]
 
 
 def get_transcript_correction_status() -> tuple[bool, str]:
@@ -88,9 +105,10 @@ def correct_transcript_payload(
     glossary_terms: list[str],
     context: TranscriptCorrectionContext | None = None,
     requester: CorrectionRequester | None = None,
+    progress: CorrectionProgress | None = None,
 ) -> TranscriptCorrectionResult:
     """
-    使用 DeepSeek 校对 ASR 文本；任何失败都返回原始稿，保证转写主链路不中断。
+    按原稿片段校对。部分成功时保留成功段和其余原文，分别报告覆盖和中断原因。
     """
     if not _is_correction_enabled():
         return TranscriptCorrectionResult(
@@ -124,97 +142,78 @@ def correct_transcript_payload(
             max_value=50000,
         ),
     )
-    corrected_segments = [segment.model_copy() for segment in transcript.segments]
-    corrected_chunk_count = 0
+    settings = load_ai_settings()
+    signature = hashlib.sha256(json.dumps([
+        "correction-v2", settings.provider, settings.base_url, _get_correction_model(),
+        os.getenv("ASR_CORRECTION_MAX_TOKENS"), [len(chunk) for chunk in chunks],
+        transcript.model_dump(mode="json"), glossary_terms, asdict(correction_context),
+    ], default=str, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    state = progress.state if progress else {}
+    if state.get("signature") != signature:
+        state.clear()
+        state.update(signature=signature, done={}, attempts=0, pending=[
+            [chunk[0][0], chunk[-1][0] + 1, 0] for chunk in reversed(chunks)
+        ])
+    pending, done = state["pending"], state["done"]
+    budget = _get_env_int("ASR_CORRECTION_MAX_REQUESTS", 96, min_value=1, max_value=512)
+    depth_limit = _get_env_int("ASR_CORRECTION_MAX_DEPTH", 8, min_value=0, max_value=12)
+    invalid = 0
+    reason = None
+    for attempt in range(budget):
+        if not pending:
+            break
+        first, end, depth = pending[-1]
+        items = [(i, transcript.segments[i]) for i in range(first, end)]
+        state["attempts"] += 1
+        if progress:
+            progress.save(True)
+        try:
+            content = active_requester(items, glossary_terms, correction_context)
+            result = _parse_corrected_segment_texts(content, expected_indexes=list(range(first, end)))
+        except CORRECTION_FALLBACK_ERRORS as error:
+            count("correct.failed_chunk")
+            if isinstance(error, (AiResultUncertain, OSError)):
+                reason = "uncertain"
+            elif isinstance(error, (CorrectionPayloadTruncatedError, MalformedCorrectionError)):
+                truncated = isinstance(error, CorrectionPayloadTruncatedError)
+                invalid = 0 if truncated else invalid + 1
+                if depth < depth_limit and end - first > 1:
+                    middle = (first + end) // 2
+                    pending[-1:] = [[middle, end, depth + 1], [first, middle, depth + 1]]
+                    if invalid >= 5:
+                        reason = "invalid_json"
+                else:
+                    reason = "length" if truncated else "invalid_json"
+            else:
+                reason = "rejected" if isinstance(error, DeepSeekClientError) else "invalid_segments"
+        else:
+            invalid = 0
+            pending.pop()
+            done.update({str(i): asdict(item) for i, item in result.items()})
+            count("correct.confirmed_segments", len(result))
+        if progress:
+            progress.save(bool(reason) or (bool(pending) and attempt + 1 == budget))
+        if reason:
+            break
 
-    for indexed_segments in chunks:
-        corrected_segment_map = _correct_chunk_with_retry(
-            indexed_segments,
-            glossary_terms,
-            correction_context,
-            active_requester,
-        )
-        if not corrected_segment_map:
-            continue
-
-        allowed_speaker_labels = _get_allowed_speaker_labels(correction_context)
-        for index, original_segment in indexed_segments:
-            if index not in corrected_segment_map:
-                continue
-
-            corrected_segment = corrected_segment_map[index]
-            corrected_text = _normalize_corrected_text(corrected_segment.text)
-            corrected_speaker = _normalize_speaker_label(
-                corrected_segment.speaker,
-                allowed_speaker_labels,
-                correction_context.context_settings,
-            )
-            corrected_segments[index] = original_segment.model_copy(
-                update={"speaker": corrected_speaker, "text": corrected_text}
-            )
-        corrected_chunk_count += 1
-
-    if corrected_chunk_count == 0:
-        return TranscriptCorrectionResult(
-            transcript=transcript,
-            status="failed",
-            model=_get_correction_model(),
-        )
-
+    if pending and not reason:
+        reason = "budget"
+    corrected = [segment.model_copy() for segment in transcript.segments]
+    allowed = _get_allowed_speaker_labels(correction_context)
+    for key, item in done.items():
+        index = int(key)
+        corrected[index] = corrected[index].model_copy(update={
+            "text": _normalize_corrected_text(item["text"]),
+            "speaker": _normalize_speaker_label(item["speaker"], allowed, correction_context.context_settings),
+        })
+    complete = not pending and len(done) == len(corrected)
     return TranscriptCorrectionResult(
-        transcript=TranscriptPayload(
-            segments=corrected_segments,
-            plain_text=_join_segment_text(corrected_segments),
-        ),
-        status="corrected",
+        transcript=TranscriptPayload(segments=corrected, plain_text=_join_segment_text(corrected)) if done else transcript,
+        status="corrected" if complete else ("partial" if done else "failed"),
         model=_get_correction_model(),
+        covered=len(done),
+        reason=reason,
     )
-
-
-def _correct_chunk_with_retry(
-    indexed_segments: list[IndexedSegment],
-    glossary_terms: list[str],
-    context: TranscriptCorrectionContext,
-    requester: CorrectionRequester,
-) -> dict[int, CorrectedSegment]:
-    try:
-        content = requester(
-            indexed_segments,
-            glossary_terms,
-            context,
-        )
-        return _parse_corrected_segment_texts(
-            content,
-            expected_indexes=[index for index, _ in indexed_segments],
-        )
-    except CORRECTION_FALLBACK_ERRORS as error:
-        logger.warning(
-            "asr transcript correction chunk fallback: size=%s error=%s",
-            len(indexed_segments),
-            error.__class__.__name__,
-        )
-        if (
-            len(indexed_segments) <= 1
-            or not _should_retry_as_smaller_chunk(error)
-        ):
-            return {}
-
-        # NOTE: 模型输出天然随输入片段增长；二分重试能把“输出截断”局部化，
-        # 避免一个长稿的单次 JSON 失败导致整条转写稿只能使用原始稿。
-        midpoint = len(indexed_segments) // 2
-        corrected_left = _correct_chunk_with_retry(
-            indexed_segments[:midpoint],
-            glossary_terms,
-            context,
-            requester,
-        )
-        corrected_right = _correct_chunk_with_retry(
-            indexed_segments[midpoint:],
-            glossary_terms,
-            context,
-            requester,
-        )
-        return {**corrected_left, **corrected_right}
 
 
 def _request_deepseek_correction(
@@ -264,6 +263,8 @@ def _request_deepseek_correction(
     if ai_settings.supports_deepseek_thinking:
         payload["thinking"] = {"type": "disabled"}
     response_payload = post_deepseek_chat_completion(
+        operation="correct",
+        max_attempts=1,
         api_key=ai_settings.api_key,
         base_url=ai_settings.base_url,
         payload=payload,
@@ -393,12 +394,12 @@ def _parse_corrected_segment_texts(
     try:
         payload = json.loads(_extract_json_text(content))
     except json.JSONDecodeError as error:
-        raise CorrectionPayloadTruncatedError(
+        raise MalformedCorrectionError(
             "correction content is incomplete JSON"
         ) from error
 
-    raw_segments = payload.get("segments")
-    if not isinstance(raw_segments, list):
+    raw_segments = payload.get("segments") if isinstance(payload, dict) else None
+    if not isinstance(raw_segments, list) or len(raw_segments) != len(expected_indexes):
         raise ValueError("correction payload missing segments")
 
     corrected_segments: dict[int, CorrectedSegment] = {}
@@ -407,7 +408,7 @@ def _parse_corrected_segment_texts(
             raise ValueError("correction segment is not object")
 
         raw_index = item.get("index")
-        if not isinstance(raw_index, int):
+        if type(raw_index) is not int or raw_index in corrected_segments:
             raise ValueError("correction segment index missing")
 
         raw_text = item.get("text")
@@ -443,11 +444,7 @@ def _extract_json_text(content: str) -> str:
     if object_match:
         return object_match.group(0)
 
-    raise CorrectionPayloadTruncatedError("correction content is not complete JSON")
-
-
-def _should_retry_as_smaller_chunk(error: Exception) -> bool:
-    return isinstance(error, CorrectionPayloadTruncatedError)
+    raise MalformedCorrectionError("correction content is not complete JSON")
 
 
 def _normalize_corrected_text(text: str) -> str:

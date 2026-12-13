@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import tempfile
@@ -19,6 +20,7 @@ from app.schemas import (
     TranscriptPayload,
     TranscriptSegment,
 )
+from app.services.processing_metrics import count, measure, record_interval
 from app.services.sensevoice_service import (
     SenseVoiceError,
     transcribe_audio_with_sensevoice,
@@ -29,6 +31,7 @@ from app.services.transcript_segment_service import (
     normalize_adjacent_segments,
 )
 from app.services.transcript_correction_service import (
+    CorrectionProgress,
     TranscriptCorrectionContext,
     correct_transcript_payload,
     format_segment_for_plain_text,
@@ -102,6 +105,7 @@ class RecognizedTranscription:
     transcription_seconds: float
 
 
+@measure("download")
 def prepare_transcription_media(
     video_url: str,
     output_dir: Path,
@@ -126,12 +130,14 @@ def prepare_transcription_media(
             "转写媒体没有完整保存到任务目录，请稍后重试。",
             status_code=500,
         )
+    count("download.file_bytes", audio_path.stat().st_size)
     return PreparedTranscriptionMedia(
         path=audio_path,
         audio_download_seconds=monotonic() - started_at,
     )
 
 
+@measure("recognize")
 def recognize_transcription_media(
     prepared: PreparedTranscriptionMedia,
 ) -> RecognizedTranscription:
@@ -176,56 +182,85 @@ def finalize_transcription(
     media_type: str | None = None,
     context_settings: TranscribeContextSettings | None = None,
     shownotes_plain_text: str | None = None,
+    progress: CorrectionProgress | None = None,
 ) -> TranscribeResponse:
-    """基于已保存的原始识别结果执行上下文合并和校对。"""
+    """持久任务在完成识别后才补上下文，重试复用已确认的结果。"""
     started_at = monotonic()
     shownotes_context = None
     if _optional_text(shownotes_plain_text):
-        shownotes_context = extract_shownotes_context(
-            shownotes_plain_text,
-            title=media_title,
-            author=media_author,
-        )
-    normalized_settings = normalize_transcribe_context_settings(
-        merge_shownotes_context(context_settings, shownotes_context),
-        platform=media_platform,
-        media_type=media_type,
+        signature = hashlib.sha256(repr((shownotes_plain_text, media_title, media_author)).encode()).hexdigest()
+        saved = progress.state.get("shownotes", {}) if progress else {}
+        if saved.get("signature") == signature:
+            if saved["context"]:
+                shownotes_context = ShownotesContext.model_validate(saved["context"])
+        else:
+            if progress:
+                progress.save(True)
+            shownotes_context = extract_shownotes_context(shownotes_plain_text, title=media_title, author=media_author)
+            if progress:
+                progress.state["shownotes"] = {
+                    "signature": signature,
+                    "context": shownotes_context.model_dump(mode="json") if shownotes_context else None,
+                }
+                progress.save(False)
+    return _assemble_transcription(
+        recognized, prepared.audio_download_seconds, started_at, source_url, video_id,
+        media_title, media_author, media_platform, media_type, context_settings, shownotes_context,
+        progress=progress,
     )
+
+
+def _assemble_transcription(
+    recognized: RecognizedTranscription,
+    download_seconds: float,
+    correction_started: float,
+    source_url: str,
+    video_id: str | None,
+    title: str | None,
+    author: str | None,
+    platform: str | None,
+    media_type: str | None,
+    settings: TranscribeContextSettings | None,
+    shownotes: ShownotesContext | None,
+    *,
+    progress: CorrectionProgress | None = None,
+    total_started: float | None = None,
+) -> TranscribeResponse:
+    context = normalize_transcribe_context_settings(
+        merge_shownotes_context(settings, shownotes), platform=platform, media_type=media_type,
+    )
+    nested = CorrectionProgress(progress.state.setdefault("correction", {}), progress.save) if progress else None
     transcript = _build_final_transcript(
         transcription_result=recognized.result,
-        correction_terms=normalized_settings.correction_terms,
+        correction_terms=context.correction_terms,
         prompt_context=AsrPromptContext(
-            title=_optional_text(media_title),
-            author=_optional_text(media_author),
-            platform=_optional_text(media_platform),
-            media_type=_optional_text(media_type),
-            context_settings=normalized_settings,
+            title=_optional_text(title), author=_optional_text(author),
+            platform=_optional_text(platform), media_type=_optional_text(media_type),
+            context_settings=context,
         ),
+        progress=nested,
     )
-    correction_seconds = monotonic() - started_at
+    end = monotonic()
+    correction_seconds = end - correction_started
+    total = end - total_started if total_started is not None else (
+        download_seconds + recognized.transcription_seconds + correction_seconds
+    )
     if transcript.asr_meta:
-        transcript = transcript.model_copy(
-            update={
-                "asr_meta": transcript.asr_meta.model_copy(
-                    update={
-                        "audio_download_seconds": round(prepared.audio_download_seconds, 3),
-                        "transcription_seconds": round(recognized.transcription_seconds, 3),
-                        "correction_seconds": round(correction_seconds, 3),
-                        "total_seconds": round(
-                            prepared.audio_download_seconds + recognized.transcription_seconds + correction_seconds,
-                            3,
-                        ),
-                    }
-                )
-            }
-        )
+        transcript.asr_meta = transcript.asr_meta.model_copy(update={
+            "audio_download_seconds": round(download_seconds, 3),
+            "transcription_seconds": round(recognized.transcription_seconds, 3),
+            "correction_seconds": round(correction_seconds, 3),
+            "total_seconds": round(total, 3),
+        })
+    logger.info("asr timing: stage=correction elapsed_seconds=%.2f", correction_seconds)
+    logger.info("asr timing: stage=total elapsed_seconds=%.2f", total)
+    engine = recognized.result.engine
     return TranscribeResponse(
-        source_url=source_url,
-        video_id=video_id,
-        transcript=transcript,
-        transcript_variant_key=_transcript_variant_key(recognized.result.engine),
-        shownotes_context=shownotes_context,
-        message="本地 ASR 已生成 AI 转写稿。",
+        source_url=source_url, video_id=video_id, transcript=transcript,
+        transcript_variant_key=_transcript_variant_key(engine),
+        shownotes_context=shownotes,
+        message=("本地 SenseVoiceSmall 已生成 AI 转写稿。"
+                 if total_started is not None and engine == "sensevoice-small" else "本地 ASR 已生成 AI 转写稿。"),
     )
 
 
@@ -314,73 +349,10 @@ def transcribe_media_audio(
     if shownotes_executor is not None:
         shownotes_executor.shutdown(wait=False, cancel_futures=True)
 
-    normalized_context_settings = normalize_transcribe_context_settings(
-        merge_shownotes_context(context_settings, extracted_shownotes_context),
-        platform=media_platform,
-        media_type=media_type,
-    )
-    correction_terms = normalized_context_settings.correction_terms
-    prompt_context = AsrPromptContext(
-        title=_optional_text(media_title),
-        author=_optional_text(media_author),
-        platform=_optional_text(media_platform),
-        media_type=_optional_text(media_type),
-        context_settings=normalized_context_settings,
-    )
-
-    correction_started_at = monotonic()
-    transcript = _build_final_transcript(
-        transcription_result=transcription_result,
-        correction_terms=correction_terms,
-        prompt_context=prompt_context,
-    )
-    correction_status = (
-        transcript.asr_meta.correction_status if transcript.asr_meta else "unknown"
-    )
-    correction_seconds = monotonic() - correction_started_at
-    total_seconds = monotonic() - total_started_at
-    if transcript.asr_meta:
-        transcript = transcript.model_copy(
-            update={
-                "asr_meta": transcript.asr_meta.model_copy(
-                    update={
-                        "audio_download_seconds": round(audio_download_seconds, 3),
-                        "transcription_seconds": round(transcription_seconds, 3),
-                        "correction_seconds": round(correction_seconds, 3),
-                        "total_seconds": round(total_seconds, 3),
-                    }
-                )
-            }
-        )
-    logger.info(
-        (
-            "asr timing: stage=correction elapsed_seconds=%.2f "
-            "status=%s segment_count=%s"
-        ),
-        correction_seconds,
-        correction_status,
-        len(transcript.segments),
-    )
-    logger.info(
-        (
-            "asr timing: stage=total elapsed_seconds=%.2f "
-            "engine=%s model=%s device=%s segment_count=%s"
-        ),
-        total_seconds,
-        transcription_result.engine,
-        transcription_result.model,
-        transcription_result.device,
-        len(transcript.segments),
-    )
-
-    return TranscribeResponse(
-        source_url=response_source_url or video_url,
-        video_id=video_id,
-        transcript=transcript,
-        transcript_variant_key=_transcript_variant_key(transcription_result.engine),
-        shownotes_context=extracted_shownotes_context,
-        message=("本地 SenseVoiceSmall 已生成 AI 转写稿。"
-                 if transcription_result.engine == "sensevoice-small" else "本地 ASR 已生成 AI 转写稿。"),
+    return _assemble_transcription(
+        recognized, audio_download_seconds, monotonic(), response_source_url or video_url, video_id,
+        media_title, media_author, media_platform, media_type, context_settings, extracted_shownotes_context,
+        total_started=total_started_at,
     )
 
 
@@ -397,7 +369,17 @@ def _download_audio_for_transcription(
     http_headers: dict[str, str] | None = None,
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
+    started = monotonic()
+    observed = False
+
+    def observe_progress(event: dict) -> None:
+        nonlocal observed
+        if not observed and event.get("downloaded_bytes"):
+            observed = True
+            record_interval("download.first_progress", started)
+
     options: dict[str, Any] = _build_extract_options(video_url)
+    options.setdefault("progress_hooks", []).append(observe_progress)
     options.update(
         {
             "format": "bestaudio/best",
@@ -479,11 +461,13 @@ def _find_downloaded_audio(output_dir: Path) -> Path | None:
     return max(candidates, key=lambda path: path.stat().st_mtime_ns)
 
 
+@measure("correct")
 def _build_final_transcript(
     *,
     transcription_result: AsrTranscriptionResult,
     correction_terms: list[str],
     prompt_context: AsrPromptContext,
+    progress: CorrectionProgress | None = None,
 ) -> TranscriptPayload:
     correction_transcript = _normalize_transcript_plain_text(
         transcription_result.transcript
@@ -502,6 +486,7 @@ def _build_final_transcript(
         correction_transcript,
         glossary_terms=correction_terms,
         context=correction_context,
+        progress=progress,
     )
     final_transcript = _normalize_transcript_plain_text(correction_result.transcript)
     raw_segments = [segment.model_copy() for segment in raw_transcript.segments]
@@ -517,6 +502,8 @@ def _build_final_transcript(
                 compute_type=transcription_result.compute_type,
                 language=transcription_result.language,
                 correction_status=correction_result.status,
+                correction_covered=correction_result.covered,
+                correction_reason=correction_result.reason,
                 correction_model=correction_result.model,
                 glossary_term_count=0,
                 correction_term_count=len(correction_terms),

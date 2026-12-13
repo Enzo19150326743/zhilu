@@ -11,11 +11,12 @@ from app.services.http_fetch_service import (
     DEFAULT_USER_AGENT,
     validate_public_http_url,
 )
+from app.services.processing_metrics import count, measure
 from app.services.processing_resources import DEEPSEEK_HTTP_SLOTS
 
 logger = logging.getLogger(__name__)
 
-RETRYABLE_STATUS_CODES = {408, 409, 425, 429, 500, 502, 503, 504}
+RETRYABLE_STATUS_CODES = {429}
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY_SECONDS = 0.8
 MAX_ERROR_BODY_CHARS = 500
@@ -62,14 +63,29 @@ class DeepSeekClientError(Exception):
     """DeepSeek HTTP 调用失败时返回给上层的脱敏错误。"""
 
 
+class AiResultUncertain(DeepSeekClientError):
+    """发起 POST 后没有获得可确认的结果，不能自动重放。"""
+
+
 class DeepSeekOutputTruncatedError(DeepSeekClientError):
     """模型因输出长度限制而没有返回完整结果。"""
 
 
 def post_deepseek_chat_completion(**kwargs: Any) -> dict[str, Any]:
     """全应用共享两个 DeepSeek 实际 HTTP 请求名额。"""
-    with DEEPSEEK_HTTP_SLOTS:
-        return _post_deepseek_chat_completion(**kwargs)
+    kind = kwargs.pop("operation", "other")
+    if kind not in {"correct", "summary", "repair", "qa", "shownotes"}:
+        kind = "other"
+    with measure(kind + ".request"), DEEPSEEK_HTTP_SLOTS:
+        result = _post_deepseek_chat_completion(operation=kind, **kwargs)
+    usage = result.get("usage") if isinstance(result, dict) else None
+    for field in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
+        value = usage.get(field) if isinstance(usage, dict) else None
+        if type(value) is int and value >= 0:
+            count(kind + "." + field, value)
+        else:
+            count(kind + "." + field + ".unknown")
+    return result
 
 
 def _post_deepseek_chat_completion(
@@ -78,6 +94,7 @@ def _post_deepseek_chat_completion(
     base_url: str,
     payload: dict[str, Any],
     timeout_seconds: float,
+    operation: str = "other",
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     retry_delay_seconds: float = DEFAULT_RETRY_DELAY_SECONDS,
     connection_factory: ConnectionFactory | None = None,
@@ -102,7 +119,6 @@ def _post_deepseek_chat_completion(
         "Content-Type": "application/json",
         "User-Agent": DEFAULT_USER_AGENT,
     }
-    last_error: Exception | None = None
 
     for attempt in range(1, attempts + 1):
         connection = _open_connection(
@@ -111,6 +127,7 @@ def _post_deepseek_chat_completion(
             connection_factory=connection_factory,
         )
         try:
+            count(operation + ".http")
             connection.request(
                 "POST",
                 request_path,
@@ -146,17 +163,11 @@ def _post_deepseek_chat_completion(
             ssl.SSLError,
             json.JSONDecodeError,
         ) as error:
-            last_error = error
-            if attempt < attempts:
-                _log_retry(error.__class__.__name__, attempt, attempts, str(error))
-                _sleep_before_retry(retry_delay_seconds)
-                continue
-
-            raise DeepSeekClientError(_format_transport_error(error)) from error
+            raise AiResultUncertain(_format_transport_error(error)) from error
         finally:
             connection.close()
 
-    raise DeepSeekClientError(_format_transport_error(last_error))
+    raise DeepSeekClientError("AI request failed")
 
 
 def _open_connection(

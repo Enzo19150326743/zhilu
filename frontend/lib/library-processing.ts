@@ -6,6 +6,8 @@ export interface LibraryProcessingWorkflow {
   sourceUrl: string;
   startedAt: number;
   videoId: string;
+  recordKey?: string;
+  phase?: "transcribing" | "summarizing";
 }
 
 export function normalizeLibraryProcessingWorkflows(
@@ -39,9 +41,13 @@ export function normalizeLibraryProcessingWorkflows(
       continue;
     }
 
-    const existingWorkflow = workflowsByVideoId.get(videoId);
+    const recordKey = typeof candidate.recordKey === "string" ? candidate.recordKey : undefined;
+    const phase = candidate.phase === "transcribing" || candidate.phase === "summarizing" ? candidate.phase : undefined;
+    const existingWorkflow = workflowsByVideoId.get(recordKey ?? videoId);
     if (!existingWorkflow || existingWorkflow.startedAt <= startedAt) {
-      workflowsByVideoId.set(videoId, { sourceUrl, startedAt, videoId });
+      workflowsByVideoId.set(recordKey ?? videoId, {
+        sourceUrl, startedAt, videoId, ...(recordKey && { recordKey }), ...(phase && { phase })
+      });
     }
   }
 

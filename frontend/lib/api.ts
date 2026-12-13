@@ -304,13 +304,13 @@ export const apiClient = {
       timeoutMs: 3000
     });
   },
-  getLibraryDetail(videoId: string): Promise<ParseResponse> {
-    return requestJson<ParseResponse>(`/api/library/${videoId}`, {
+  getLibraryDetail(videoId: string, recordKey?: string | null): Promise<ParseResponse> {
+    return requestJson<ParseResponse>(`/api/library/${encodeURIComponent(videoId)}${recordKey ? "?record_key=" + encodeURIComponent(recordKey) : ""}`, {
       timeoutMs: 5000
     });
   },
-  deleteLibraryItem(videoId: string): Promise<LibraryDeleteResponse> {
-    return requestJson<LibraryDeleteResponse>(`/api/library/${videoId}`, {
+  deleteLibraryItem(videoId: string, recordKey?: string | null): Promise<LibraryDeleteResponse> {
+    return requestJson<LibraryDeleteResponse>(`/api/library/${encodeURIComponent(videoId)}${recordKey ? "?record_key=" + encodeURIComponent(recordKey) : ""}`, {
       method: "DELETE",
       timeoutMs: 5000
     });

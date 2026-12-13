@@ -36,7 +36,7 @@ frontend/
 
 - `SummaryHighlight`：摘录结构，包含 `id`、`text`、`start`、`end`、`reason`、`tags`、`source`、`source_type`、`created_at`。
 - `VideoSummary.highlights`：AI 总结结果里的候选摘录；旧记录缺失该字段时默认为空数组。
-- `VideoSummary.draft_version`：新通用草稿固定为 `1.2`；旧记录缺失时解析为 `legacy`。
+- `VideoSummary.draft_version`：观点稿使用 `1.3`，保留 `1.2` 和 `legacy` 的读取能力。
 - `VideoSummary.content_keywords`、`methods`、`content_boundaries`：通用关键词、原内容中有依据的可借鉴方法、来源 / 证据边界。
 - `NoteDraft`：当前媒体“我的整理”的持久结构，继续沿用 `highlights` 和 `updated_at` 字段以兼容历史数据。
 - `ParseResponse.note_draft`：本地历史详情返回时携带“我的整理”。
@@ -83,7 +83,7 @@ AiTabs 顶部点击“导出知识稿”
 → POST /api/exports/obsidian-note
 → obsidian_export_service 读取本地库 ParseResponse
 → 只读取 note_draft.highlights 用户确认内容，不导出 summary.highlights AI 候选
-→ 生成通用模板：版本化 YAML + 一句话结论 + 关键观点 + 作者建议与方法 + 有效辅助分析 + 我的整理 + 内容边界
+→ 生成通用模板：版本化 YAML + 一句话结论 + 观点与论据 + 可选方法 + 可选 AI 启发 + 我的整理
 → 不导出模型猜测的发布时间或不可靠时间点
 → 不在主 Markdown 附完整 ASR 逐字稿
 → 未启用 vault 写入时返回 markdown 给前端下载 .md

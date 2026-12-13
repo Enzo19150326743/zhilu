@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "@/lib/api";
 import type { TaskBatchResponse, TaskBatchSummary, TranscribeContextSettings } from "@/lib/types";
 
-import { TASK_POLL_INTERVAL_MS, useBatchPolling } from "@/hooks/use-batch-polling";
+import { useBatchPolling } from "@/hooks/use-batch-polling";
 
 function createRequestId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `batch-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -21,58 +21,85 @@ export function useTaskWorkspace() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
+  const [activeRecordKeys, setActiveRecordKeys] = useState<string[]>([]);
+  const inFlight = useRef(new Map<string, Promise<TaskBatchResponse>>());
+  const listFlight = useRef<Promise<void> | null>(null);
+  const navigation = useRef(0);
   const requestIdRef = useRef(createRequestId());
   const listRequestVersionRef = useRef(0);
 
-  const refreshList = useCallback(async () => {
-    const requestVersion = ++listRequestVersionRef.current;
-    const response = await apiClient.getTaskBatches();
-    if (requestVersion !== listRequestVersionRef.current) return;
-    setRecentBatches(response.batches ?? []);
-    setActiveTaskCount(response.active_task_count ?? 0);
-    setActiveVideoIds(response.active_video_ids ?? []);
+  const readBatch = useCallback((id: string) => {
+    const existing = inFlight.current.get(id);
+    if (existing) return existing;
+    const request = apiClient.getTaskBatch(id).finally(() => {
+      if (inFlight.current.get(id) === request) inFlight.current.delete(id);
+    });
+    inFlight.current.set(id, request);
+    return request;
+  }, []);
+
+  const refreshList = useCallback((fresh = false) => {
+    if (!fresh && listFlight.current) return listFlight.current;
+    const version = ++listRequestVersionRef.current;
+    const request = apiClient.getTaskBatches().then((response) => {
+      if (version !== listRequestVersionRef.current) return;
+      const batches = response.batches ?? [];
+      setRecentBatches((last) => JSON.stringify(last) === JSON.stringify(batches) ? last : batches);
+      setActiveTaskCount(response.active_task_count ?? 0);
+      setActiveVideoIds(response.active_video_ids ?? []);
+      setActiveRecordKeys(response.active_record_keys ?? []);
+    }).finally(() => {
+      if (version === listRequestVersionRef.current) listFlight.current = null;
+    });
+    listFlight.current = request;
+    return request;
   }, []);
 
   const openBatch = useCallback(async (batchId: string) => {
+    const version = ++navigation.current;
     setErrorMessage(null);
-    const response = await apiClient.getTaskBatch(batchId);
+    const response = await readBatch(batchId);
+    if (version !== navigation.current) return;
     setActiveBatch(response);
     setIsWorkspaceOpen(true);
     const url = new URL(window.location.href);
     url.searchParams.set("batch", batchId);
     window.history.replaceState(null, "", url);
-  }, []);
+  }, [readBatch]);
 
   useEffect(() => {
-    void (async () => {
-      await refreshList().catch(() => undefined);
-      const batchId = new URL(window.location.href).searchParams.get("batch");
-      if (batchId) await openBatch(batchId).catch(() => undefined);
-    })();
+    let cancelled = false;
+    let timer: number | undefined;
+    const batchId = new URL(window.location.href).searchParams.get("batch");
+    let initial = navigation.current;
+    const restore = async (remaining: number) => {
+      try {
+        await refreshList();
+        if (cancelled || initial !== navigation.current || !batchId) return;
+        const request = openBatch(batchId);
+        initial = navigation.current;
+        await request;
+      } catch {
+        if (cancelled || initial !== navigation.current) return;
+        if (remaining > 0) {
+          timer = window.setTimeout(() => void restore(remaining - 1), 2000);
+        } else {
+          setErrorMessage("暂时无法恢复任务，请检查连接后刷新。");
+        }
+      }
+    };
+    void restore(2);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [openBatch, refreshList]);
 
   useBatchPolling({
-    batch: activeBatch,
-    onSnapshot: setActiveBatch,
-    refreshList,
-    setErrorMessage,
-    failureMessage: "任务状态刷新失败，正在等待重连。"
+    batch: activeBatch, single: activeSingleBatch, activeCount: activeTaskCount,
+    setBatch: setActiveBatch, setSingle: setActiveSingleBatch,
+    refreshList, readBatch, setErrorMessage
   });
-  useBatchPolling({
-    batch: activeSingleBatch,
-    onSnapshot: setActiveSingleBatch,
-    refreshList,
-    setErrorMessage,
-    failureMessage: "单条任务状态刷新失败，正在等待重连。"
-  });
-
-  useEffect(() => {
-    if (activeTaskCount === 0 || isWorkspaceOpen) return;
-    const timer = window.setInterval(() => {
-      void refreshList().catch(() => undefined);
-    }, TASK_POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [activeTaskCount, isWorkspaceOpen, refreshList]);
 
   const submitBatch = async (
     urls: string[],
@@ -86,6 +113,7 @@ export function useTaskWorkspace() {
         urls,
         context_settings: contextSettings
       });
+      navigation.current++;
       setActiveBatch(response);
       setIsDialogOpen(false);
       setIsWorkspaceOpen(true);
@@ -93,7 +121,7 @@ export function useTaskWorkspace() {
       url.searchParams.set("batch", response.batch_id);
       window.history.replaceState(null, "", url);
       requestIdRef.current = createRequestId();
-      void refreshList().catch(() => undefined);
+      void refreshList(true).catch(() => undefined);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "批次提交失败，请稍后重试。");
       throw error;
@@ -113,9 +141,10 @@ export function useTaskWorkspace() {
         urls: [sourceUrl],
         context_settings: null
       });
+      navigation.current++;
       setActiveSingleBatch(response);
       setIsWorkspaceOpen(false);
-      void refreshList().catch(() => undefined);
+      void refreshList(true).catch(() => undefined);
       return response;
     } catch (error) {
       setErrorMessage(
@@ -135,8 +164,11 @@ export function useTaskWorkspace() {
     try {
       if (kind === "cancel") await apiClient.cancelTask(taskId, activeBatch.batch_id);
       else await apiClient.retryTask(taskId, activeBatch.batch_id);
-      await openBatch(activeBatch.batch_id);
-      await refreshList();
+      const id = activeBatch.batch_id;
+      await inFlight.current.get(id)?.catch(() => undefined);
+      const [updated] = await Promise.all([readBatch(id), refreshList(true)]);
+      setActiveBatch((last) => last?.batch_id === id ? updated : last);
+      setActiveSingleBatch((last) => last?.batch_id === id ? updated : last);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "任务操作失败，请稍后重试。");
     } finally {
@@ -149,10 +181,11 @@ export function useTaskWorkspace() {
   };
 
   return {
-    activeBatch, activeSingleBatch, activeTaskCount, activeVideoIds, busyTaskIds, errorMessage, isDialogOpen, isSubmitting,
+    activeBatch, activeSingleBatch, activeTaskCount, activeVideoIds, activeRecordKeys, busyTaskIds, errorMessage, isDialogOpen, isSubmitting,
     isWorkspaceOpen, recentBatches,
     closeDialog: () => !isSubmitting && setIsDialogOpen(false),
     closeWorkspace: () => {
+      navigation.current++;
       setIsWorkspaceOpen(false);
       const url = new URL(window.location.href);
       url.searchParams.delete("batch");

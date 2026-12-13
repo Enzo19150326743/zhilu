@@ -89,7 +89,7 @@ export function useLibraryWorkspace({
         if (requestId === refreshRequestIdRef.current) {
           setIsLoading(false);
         }
-        if (showRefreshState && requestId === refreshRequestIdRef.current) {
+        if (requestId === refreshRequestIdRef.current) {
           setIsRefreshing(false);
         }
       }
@@ -127,10 +127,10 @@ export function useLibraryWorkspace({
   const copySourceUrl = async (item: LibraryItem) => {
     try {
       await navigator.clipboard.writeText(item.source_url);
-      setCopiedVideoId(item.video_id);
+      setCopiedVideoId(item.record_key ?? item.video_id);
       window.setTimeout(() => {
         setCopiedVideoId((currentVideoId) =>
-          currentVideoId === item.video_id ? null : currentVideoId
+          currentVideoId === (item.record_key ?? item.video_id) ? null : currentVideoId
         );
       }, 1600);
     } catch {
@@ -162,21 +162,21 @@ export function useLibraryWorkspace({
 
     if (pendingAction.kind === "delete") {
       const item = pendingAction.item;
-      setDeletingVideoId(item.video_id);
+      setDeletingVideoId(item.record_key ?? item.video_id);
 
       try {
-        await apiClient.deleteLibraryItem(item.video_id);
+        await apiClient.deleteLibraryItem(item.video_id, item.record_key);
         setItems((currentItems) =>
           currentItems.filter(
-            (currentItem) => currentItem.video_id !== item.video_id
+            (currentItem) => currentItem.source_url !== item.source_url
           )
         );
         setCopiedVideoId((currentVideoId) =>
-          currentVideoId === item.video_id ? null : currentVideoId
+          currentVideoId === (item.record_key ?? item.video_id) ? null : currentVideoId
         );
         setPendingAction(null);
         void refresh(false, limit);
-        return { kind: "delete", videoId: item.video_id };
+        return { kind: "delete", videoId: item.record_key ?? item.video_id };
       } catch (error) {
         setActionError(
           error instanceof Error
@@ -193,6 +193,7 @@ export function useLibraryWorkspace({
 
     try {
       await apiClient.clearLibraryItems();
+      refreshRequestIdRef.current++;
       setItems([]);
       setStats({
         ai_summary_count: 0,

@@ -151,7 +151,7 @@ export function SummaryTab({
   onSummarize,
   onTranscribe
 }: SummaryTabProps) {
-  const [pinnedEvidence, setPinnedEvidence] = useState<SummaryEvidence | null>(null);
+  const [selection, setPinnedEvidence] = useState<SummaryEvidence | null>(null);
   const isShownotes = textSourceType === "shownotes";
   const isPodcast = mediaType === "podcast";
   const needsTranscription = !hasTranscript || (isPodcast && isShownotes);
@@ -209,7 +209,8 @@ export function SummaryTab({
 
   const topicTags = getTopicTags(summary);
   const keyPointsTitle = summary.key_points_title?.trim() || "内容要点";
-  const contentOutline = summary.content_outline ?? [];
+  const article = summary.draft_version === "1.3";
+  const contentOutline = article ? [] : summary.content_outline ?? [];
   const methods = summary.methods ?? [];
   const deepDiveSections =
     summary.deep_dive_sections?.length
@@ -231,6 +232,9 @@ export function SummaryTab({
       )
       .map((evidence) => [evidence.point_index, evidence])
   );
+
+  const pinnedEvidence = selection && evidenceByPoint.get(selection.point_index)?.excerpt === selection.excerpt
+    ? evidenceByPoint.get(selection.point_index) : null;
 
   return (
     <div className={pinnedEvidence ? "grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start" : "mx-auto max-w-[58rem]"}>
@@ -348,18 +352,28 @@ export function SummaryTab({
         <ol className="border-t border-[var(--line-strong)]">
           {summary.key_points.map((point, index) => {
             const evidence = evidenceByPoint.get(index);
+            const explanation = summary.point_explanations?.[index];
             return (
             <li
               className="group grid grid-cols-[46px_1fr] gap-3 border-b border-[var(--line)] py-3 sm:grid-cols-[58px_1fr] sm:py-3"
-              key={point}
+              key={index + point}
             >
               <span className="font-editorial tabular-nums text-lg font-bold leading-7 text-[var(--accent)]">
                 {String(index + 1).padStart(2, "0")}
               </span>
               <div className="relative min-w-0">
-                <p className="text-pretty text-base leading-8 text-[var(--ink-soft)]">
-                  {point}
-                </p>
+                {explanation ? (
+                  <>
+                    <h4 className="font-editorial text-pretty text-lg font-semibold leading-7 text-[var(--ink)]">
+                      {point}
+                    </h4>
+                    <p className="mt-3 whitespace-pre-line text-pretty text-base leading-8 text-[var(--ink-soft)]">
+                      {explanation}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-pretty text-base leading-8 text-[var(--ink-soft)]">{point}</p>
+                )}
                 <div className="mt-2 flex min-h-8 flex-wrap items-center gap-2 transition-opacity duration-150 md:absolute md:left-0 md:top-full md:z-10 md:mt-1 md:rounded-md md:bg-[var(--paper)] md:px-1 md:opacity-0 md:shadow-sm md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                   {evidence ? (
                     <span className="group/evidence relative">
@@ -444,7 +458,16 @@ export function SummaryTab({
         </section>
       ))}
 
-      {summary.content_boundaries?.length ? (
+      {summary.reflection ? (
+        <section className="grid gap-5 border-t border-[var(--line-strong)] pt-6 lg:grid-cols-[140px_1fr] lg:gap-8">
+          <SummarySectionHeading title="启发与判断 · AI" />
+          <p className="whitespace-pre-line text-pretty text-base leading-8 text-[var(--ink-soft)]">
+            {summary.reflection}
+          </p>
+        </section>
+      ) : null}
+
+      {!article && summary.content_boundaries?.length ? (
         <section className="rounded-[2px] border-2 border-[var(--line-ink)] bg-[#f7ead9] px-4 py-4">
           <h3 className="text-sm font-semibold text-[#6b3f1a]">内容边界与待核实项</h3>
           <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-[#7a4a1f]">
@@ -460,9 +483,7 @@ export function SummaryTab({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--ink)]">原文依据</h3>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                仅表示总结与当前转写片段有关联，不代表外部事实已核实。
-              </p>
+
             </div>
             <button
               aria-label="关闭原文依据"

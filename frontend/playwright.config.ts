@@ -13,7 +13,7 @@ export default defineConfig({
       name: "desktop-chromium",
       use: {
         browserName: "chromium",
-        channel: process.env.CI ? undefined : "chrome",
+        channel: process.env.PLAYWRIGHT_CHANNEL || (process.env.CI ? undefined : "chrome"),
         viewport: { height: 900, width: 1440 }
       }
     }

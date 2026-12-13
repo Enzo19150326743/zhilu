@@ -3,6 +3,7 @@ import unittest
 from typing import Any
 
 from app.services.deepseek_client import (
+    AiResultUncertain,
     DeepSeekClientError,
     post_deepseek_chat_completion,
 )
@@ -60,12 +61,12 @@ class FakeHttpConnection:
 
 
 class DeepSeekClientTests(unittest.TestCase):
-    def test_retries_transient_transport_error_before_success(self) -> None:
+    def test_retries_explicit_rate_limit_before_success(self) -> None:
         """
-        TLS EOF、连接重置等传输层中断不应立刻让总结回落本地摘要。
+        明确被限流后允许有限重试。
         """
         results: list[FakeHttpResponse | Exception] = [
-            OSError("server disconnected"),
+            FakeHttpResponse(status=429, body={}),
             FakeHttpResponse(
                 status=200,
                 body={"choices": [{"message": {"content": "{}"}}]},
@@ -93,6 +94,18 @@ class DeepSeekClientTests(unittest.TestCase):
         self.assertEqual(connections[1].request_method, "POST")
         self.assertEqual(connections[1].request_path, "/chat/completions")
         self.assertEqual(connections[1].request_headers["Connection"], "close")
+
+    def test_uncertain_transport_is_never_replayed(self) -> None:
+        calls = []
+        def connect(*args, **kwargs):
+            calls.append(1)
+            return FakeHttpConnection(OSError("server disconnected"))
+        with self.assertRaises(AiResultUncertain):
+            post_deepseek_chat_completion(
+                api_key="test-key", base_url="https://api.deepseek.com", payload={},
+                timeout_seconds=1, retry_delay_seconds=0, connection_factory=connect,
+            )
+        self.assertEqual(len(calls), 1)
 
     def test_http_error_keeps_safe_status_and_body(self) -> None:
         """

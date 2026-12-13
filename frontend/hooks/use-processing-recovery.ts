@@ -42,18 +42,19 @@ export function useProcessingRecovery({
   useEffect(() => {
     if (!isHydrated) return;
     for (const workflow of restoredWorkflows) {
-      if (recoveredVideoIdsRef.current.has(workflow.videoId)) continue;
-      recoveredVideoIdsRef.current.add(workflow.videoId);
+      const identity = workflow.recordKey ?? workflow.videoId;
+      if (recoveredVideoIdsRef.current.has(identity)) continue;
+      recoveredVideoIdsRef.current.add(identity);
       const remainingTimeoutMs = Math.max(
         0, LIBRARY_PROCESSING_TIMEOUT_MS - (Date.now() - workflow.startedAt)
       );
       if (remainingTimeoutMs === 0) {
-        finishProcessingWorkflow(workflow.videoId);
+        finishProcessingWorkflow(identity);
         continue;
       }
       void (async () => {
         const recoveredDetail = await pollForRecoveredValue({
-          fetchValue: () => apiClient.getLibraryDetail(workflow.videoId),
+          fetchValue: () => apiClient.getLibraryDetail(workflow.videoId, workflow.recordKey),
           intervalMs: 5000,
           isRecovered: (detail) => hasPersistedSummary(detail) || Boolean(
             detail.video.has_transcript && getTextSourceType(detail.video) !== "shownotes" &&
@@ -63,12 +64,13 @@ export function useProcessingRecovery({
         });
         if (!mountedRef.current) return;
         if (!recoveredDetail) {
-          finishProcessingWorkflow(workflow.videoId);
+          finishProcessingWorkflow(identity);
           return;
         }
-        if (hasPersistedSummary(recoveredDetail)) {
+        if (workflow.phase !== "transcribing" || recoveredDetail.source_url !== workflow.sourceUrl ||
+            hasPersistedSummary(recoveredDetail)) {
           await refreshLibraryItems();
-          finishProcessingWorkflow(workflow.videoId);
+          finishProcessingWorkflow(identity);
           return;
         }
         await runSummaryRef.current(recoveredDetail);

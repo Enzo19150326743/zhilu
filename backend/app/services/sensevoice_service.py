@@ -11,6 +11,7 @@ from typing import Any
 
 from app.schemas import TranscriptPayload, TranscriptSegment
 from app.services import cuda_runtime
+from app.services.processing_metrics import count, measure
 
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,8 @@ def transcribe_audio_with_sensevoice(
             unavailable_message or "本地 SenseVoice 依赖尚未安装。",
         )
 
-    normalized_audio_path = _prepare_sensevoice_audio(audio_path, output_dir)
+    with measure("ffmpeg"):
+        normalized_audio_path = _prepare_sensevoice_audio(audio_path, output_dir)
     active_config = config or get_sensevoice_config()
     factory = model_factory or _load_cached_model
     last_error: Exception | None = None
@@ -132,21 +134,23 @@ def transcribe_audio_with_sensevoice(
             device=device,
         )
         try:
-            model = factory(candidate_config)
-            raw_result = model.generate(
-                input=str(normalized_audio_path),
-                cache={},
-                language="auto",
-                use_itn=True,
-                batch_size_s=_resolve_batch_size_seconds(
-                    device,
-                    active_config,
-                ),
-                merge_vad=True,
-                merge_length_s=15,
-                output_timestamp=True,
-                return_time_stamps=True,
-            )
+            with measure("model_load"):
+                model = factory(candidate_config)
+            with measure("inference"):
+                raw_result = model.generate(
+                    input=str(normalized_audio_path),
+                    cache={},
+                    language="auto",
+                    use_itn=True,
+                    batch_size_s=_resolve_batch_size_seconds(
+                        device,
+                        active_config,
+                    ),
+                    merge_vad=True,
+                    merge_length_s=15,
+                    output_timestamp=True,
+                    return_time_stamps=True,
+                )
             segments = _parse_sensevoice_segments(
                 raw_result,
                 postprocessor=postprocessor,
@@ -187,7 +191,9 @@ def _load_cached_model(config: SenseVoiceConfig) -> Any:
     with _MODEL_CACHE_LOCK:
         cached_model = _MODEL_CACHE.get(cache_key)
         if cached_model is not None:
+            count("model.warm")
             return cached_model
+        count("model.cold")
 
         try:
             cuda_runtime.activate_cuda_dll_directories()
@@ -198,7 +204,8 @@ def _load_cached_model(config: SenseVoiceConfig) -> Any:
             )
 
         try:
-            from funasr import AutoModel
+            with measure("model_import"):
+                from funasr import AutoModel
         except ImportError as error:
             raise SenseVoiceError(
                 "SENSEVOICE_DEPENDENCY_MISSING",

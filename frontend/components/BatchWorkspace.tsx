@@ -13,7 +13,7 @@ interface BatchWorkspaceProps {
   onBack: () => void;
   onCancel: (taskId: string) => void;
   onOpenBatch: (batchId: string) => void;
-  onOpenResult: (videoId: string) => void;
+  onOpenResult: (videoId: string, recordKey?: string | null) => void;
   onRetry: (taskId: string) => void;
 }
 
@@ -98,7 +98,7 @@ export function BatchWorkspace({ batch, busyTaskIds, errorMessage, recentBatches
             <p className="text-sm font-semibold">{taskLabel(item)}</p>
             <div className="flex justify-start gap-2 sm:justify-end">
               {item.result_available && item.video_id ? (
-                <button className="inline-flex h-9 items-center gap-1 border-2 border-[var(--line-ink)] px-3 text-xs font-semibold" type="button" onClick={() => onOpenResult(item.video_id!)}>
+                <button className="inline-flex h-9 items-center gap-1 border-2 border-[var(--line-ink)] px-3 text-xs font-semibold" type="button" onClick={() => onOpenResult(item.video_id!, item.record_key)}>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />查看
                 </button>
               ) : null}

@@ -25,6 +25,7 @@ from app.schemas import (
     RateLimitStatusResponse,
 )
 from app.services import http_fetch_service
+from app.services.task_runner import scheduler_health
 from app.services.bilibili_service import get_bilibili_auth_status
 from app.services.demo_cover_service import resolve_demo_cover_url
 from app.services.rate_limit_service import get_rate_limit_items
@@ -69,7 +70,11 @@ def get_health() -> HealthResponse:
     """
     返回本地服务状态。
     """
-    return HealthResponse(status="ok", mode="local", version=APP_VERSION)
+    state = scheduler_health()
+    return HealthResponse(
+        status="ok" if state in {"starting", "ok"} else "degraded",
+        mode="local", version=APP_VERSION, scheduler=state,
+    )
 
 
 @router.get("/api/asr/status", response_model=AsrStatusResponse)

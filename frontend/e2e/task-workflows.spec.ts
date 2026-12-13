@@ -217,6 +217,7 @@ test("刷新后恢复档案处理状态并继续总结", async ({ page }) => {
     {
       key: LIBRARY_PROCESSING_STORAGE_KEY,
       workflow: {
+        phase: "transcribing",
         sourceUrl: needsTranscriptItem.source_url,
         startedAt: Date.now(),
         videoId: needsTranscriptItem.video_id
@@ -278,4 +279,33 @@ test("刷新后恢复档案处理状态并继续总结", async ({ page }) => {
     )
     .toBeNull();
   expect(browserErrors).toEqual([]);
+});
+
+test("刷新后批次首次读取失败会补拉，列表先完成仍能收到终态", async ({ page }) => {
+  await installApiMocks(page);
+  let reads = 0;
+  await page.route("**/api/task-batches**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/task-batches") {
+      return json(route, { success: true, batches: [], active_task_count: reads < 2 ? 1 : 0 });
+    }
+    if (path !== "/api/task-batches/reconnect") return route.fallback();
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 503, body: "{}" });
+    const done = reads > 2;
+    if (done) await new Promise((resolve) => setTimeout(resolve, 120));
+    return json(route, {
+      success: true, batch_id: "reconnect", created_at: "2026-09-20T08:00:00Z",
+      stats: { total: 1, succeeded: Number(done), active: Number(!done), cancelled: 0, failed: 0 },
+      items: [{
+        task_id: "test", stage: done ? "done" : "recognize", status: done ? "succeeded" : "running",
+        input_index: 0, source_url: needsTranscriptItem.source_url, result_available: true,
+        video_id: needsTranscriptItem.video_id, title: needsTranscriptItem.title
+      }]
+    });
+  });
+  await page.goto("/?batch=reconnect");
+  await expect(page.getByText(/处理中 1 · 完成 0/)).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText(/处理中 0 · 完成 1/)).toBeVisible({ timeout: 3600 });
+  expect(reads).toBe(3);
 });

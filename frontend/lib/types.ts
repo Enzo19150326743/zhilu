@@ -1,5 +1,6 @@
 export interface HealthResponse {
-  status: "ok";
+  status: "ok" | "degraded";
+  scheduler?: string | null;
   mode: string;
   version: string;
 }
@@ -112,6 +113,8 @@ export interface TranscriptAsrMeta {
   compute_type: string;
   language?: string | null;
   correction_status: "corrected" | "skipped" | "failed" | string;
+  correction_covered?: number | null;
+  correction_reason?: string | null;
   correction_model?: string | null;
   glossary_term_count: number;
   correction_term_count?: number;
@@ -195,6 +198,8 @@ export interface VideoSummary {
   methods?: string[];
   deep_dive_sections?: SummaryDetailSection[];
   transcript_fingerprint?: string | null;
+  point_explanations?: string[];
+  reflection?: string | null;
   key_point_evidence?: SummaryEvidence[];
   // 旧个性化草稿字段仅用于兼容历史记录，新版通用总结不再生成。
   reason_for_saving?: string | null;
@@ -228,6 +233,7 @@ export interface DemoListResponse {
 }
 
 export interface LibraryItem {
+  record_key?: string | null;
   video_id: string;
   source_url: string;
   title: string;
@@ -286,6 +292,7 @@ export interface DemoDetail {
 }
 
 export interface ParseResponse extends DemoDetail {
+  record_key?: string | null;
   source_url: string;
   is_placeholder: boolean;
   is_from_cache?: boolean;
@@ -435,6 +442,7 @@ export type LibraryFilter = "all" | "ready" | "summarized" | "noTranscript";
 export type AppStatus = "idle" | "loading" | "parsed" | "error";
 
 export interface ProcessingTaskItem {
+  record_key?: string | null;
   task_id: string;
   input_index: number;
   source_url: string;
@@ -480,6 +488,7 @@ export interface TaskBatchListResponse {
   success: true;
   active_task_count: number;
   active_video_ids: string[];
+  active_record_keys?: string[];
   batches: TaskBatchSummary[];
 }
 

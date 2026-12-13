@@ -16,6 +16,7 @@ class HealthResponse(BaseModel):
     status: str
     mode: str
     version: str
+    scheduler: str | None = None
 
 
 class RateLimitItem(BaseModel):
@@ -149,6 +150,8 @@ class TranscriptAsrMeta(BaseModel):
     compute_type: str
     language: str | None = None
     correction_status: str
+    correction_covered: int | None = None
+    correction_reason: str | None = None
     correction_model: str | None = None
     glossary_term_count: int = 0
     correction_term_count: int = 0
@@ -462,6 +465,9 @@ class VideoSummary(BaseModel):
     methods: list[str] = Field(default_factory=list)
     deep_dive_sections: list[SummaryDetailSection] = Field(default_factory=list)
     transcript_fingerprint: str | None = Field(default=None, max_length=100)
+    # 1.3 与 key_points 同序，AI 的末段推论不进入原文证据。
+    point_explanations: list[str] = Field(default_factory=list)
+    reflection: str | None = None
     key_point_evidence: list[SummaryEvidence] = Field(default_factory=list)
     # NOTE: 以下字段只用于兼容旧数字分身草稿记录，新版通用总结不再生成或消费。
     reason_for_saving: str | None = Field(default=None, max_length=1200)
@@ -502,6 +508,7 @@ class DemoDetailResponse(BaseModel):
 class ParseResponse(DemoDetailResponse):
     """真实解析骨架响应。"""
 
+    record_key: str | None = None
     source_url: str
     is_placeholder: bool = True
     is_from_cache: bool = False
@@ -566,6 +573,7 @@ class LibraryItem(BaseModel):
     """本地内容库列表项。"""
 
     video_id: str
+    record_key: str | None = None
     source_url: str
     title: str
     author: str
@@ -643,6 +651,7 @@ class ProcessingTaskItem(BaseModel):
 
     task_id: str
     input_index: int
+    record_key: str | None = None
     source_url: str
     status: str
     stage: str
@@ -693,6 +702,7 @@ class TaskBatchListResponse(BaseModel):
 
     success: bool = True
     active_task_count: int
+    active_record_keys: list[str] = Field(default_factory=list)
     active_video_ids: list[str] = Field(default_factory=list)
     batches: list[TaskBatchSummary]
 

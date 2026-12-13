@@ -13,12 +13,11 @@ interface TaskResultSyncOptions {
   setDetail: Dispatch<SetStateAction<DemoDetail | ParseResponse | null>>;
   setSummaryGenerationMeta: (value: SummaryGenerationMeta | null) => void;
   setErrorMessage: (message: string | null) => void;
-  refreshLibraryItems: () => Promise<void>;
 }
 
 export function useTaskResultSync({
   task, activeSourceUrl, setDetail, setSummaryGenerationMeta,
-  setErrorMessage, refreshLibraryItems
+  setErrorMessage
 }: TaskResultSyncOptions) {
   const activeSourceUrlRef = useRef(activeSourceUrl);
   useEffect(() => {
@@ -31,26 +30,39 @@ export function useTaskResultSync({
     let cancelled = false;
     const isRelevant = () => !cancelled && activeSourceUrlRef.current === activeSourceUrl;
 
-    void (async () => {
+    let timer: number | undefined;
+    const load = async (remaining: number) => {
       try {
-        const response = await apiClient.getLibraryDetail(videoId);
-        if (!isRelevant()) return;
+        const response = await apiClient.getLibraryDetail(videoId, task?.record_key);
+        if (!isRelevant() || response.source_url !== activeSourceUrl) return;
         // 后台只更新仍在阅读的对象；详情导航始终由用户操作负责。
-        setDetail((current) => current?.video.video_id === videoId ? response : current);
+        setDetail((current) => {
+          if (!current || !("source_url" in current) || current.source_url !== activeSourceUrl) return current;
+          const previous = current.note_draft;
+          return previous?.updated_at && previous.updated_at >= (response.note_draft?.updated_at ?? "")
+            ? { ...response, note_draft: previous } : response;
+        });
         setSummaryGenerationMeta(getSummaryMetaFromDetail(response));
         if (task?.status === "succeeded") {
           setErrorMessage(null);
-          await refreshLibraryItems();
         }
       } catch (error) {
         if (isRelevant() && task?.status === "succeeded") {
+          if (remaining > 0) {
+            timer = window.setTimeout(() => void load(remaining - 1), 2000);
+            return;
+          }
           setErrorMessage(error instanceof Error ? error.message : "任务已完成，但结果暂时无法打开。");
         }
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    void load(2);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [
-    task?.task_id, task?.video_id, task?.stage, task?.status, task?.updated_at,
-    activeSourceUrl, setDetail, setSummaryGenerationMeta, setErrorMessage, refreshLibraryItems
+    task?.task_id, task?.video_id, task?.stage === "summarize", task?.status, task?.record_key,
+    activeSourceUrl, setDetail, setSummaryGenerationMeta, setErrorMessage
   ]);
 }

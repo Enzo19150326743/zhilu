@@ -31,6 +31,7 @@ export function useWorkbenchController() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const {
     beginProcessingWorkflow,
+    markSummarizing,
     clearProcessingWorkflows,
     finishProcessingWorkflow,
     isHydrated: isProcessingWorkflowHydrated,
@@ -72,6 +73,7 @@ export function useWorkbenchController() {
   const [hiddenTaskIds, setHiddenTaskIds] = useState<Set<string>>(
     () => new Set()
   );
+  const navigationVersion = useRef(0);
   const activeSourceUrlRef = useRef<string | null>(null);
   const submissionInFlightRef = useRef(false);
 
@@ -79,13 +81,17 @@ export function useWorkbenchController() {
     detail && (status === "parsed" || status === "loading") ? detail : null;
   const activeLibraryVideoId =
     activeDetail && isParseResponse(activeDetail)
-      ? activeDetail.video.video_id
+      ? activeDetail.record_key ?? activeDetail.video.video_id
       : null;
   const activeSourceUrl =
     activeDetail && isParseResponse(activeDetail) ? activeDetail.source_url : null;
   const activeSingleTask = taskWorkspace.activeSingleBatch?.items[0] ?? null;
   const isSubmitting = taskWorkspace.isSubmitting;
-  const activeVideoIdsKey = taskWorkspace.activeVideoIds.join("|");
+  const activeVideoIdsKey = [
+    ...taskWorkspace.activeVideoIds, ...taskWorkspace.activeRecordKeys,
+    activeSingleTask?.task_id, activeSingleTask?.status,
+    ...(taskWorkspace.activeBatch?.items.map((task) => task.task_id + task.status) ?? [])
+  ].join("|");
   const observedActiveVideoIdsRef = useRef(activeVideoIdsKey);
   useEffect(() => {
     if (observedActiveVideoIdsRef.current === activeVideoIdsKey) return;
@@ -109,6 +115,7 @@ export function useWorkbenchController() {
   } = useSummaryWorkflow({
     activeSourceUrl,
     isTaskSourceActive,
+    markSummarizing,
     onProcessingFinished: finishProcessingWorkflow,
     refreshLibraryItems,
     setActiveTab,
@@ -151,7 +158,6 @@ export function useWorkbenchController() {
   } = transcribeSettingsDialogState;
   useEffect(() => {
     if (!activeSingleTask) return;
-    void refreshLibraryItems();
     if (activeSourceUrlRef.current !== activeSingleTask.source_url) return;
     if (activeSingleTask.status === "failed") {
       setErrorMessage(activeSingleTask.error_message ?? "这条内容提炼失败，可以在任务中重试。");
@@ -165,12 +171,11 @@ export function useWorkbenchController() {
     ...(taskWorkspace.activeBatch?.items ?? [])
   ]);
   useTaskResultSync({
-    task: activePersistentDetailTask,
+    task: status === "parsed" ? activePersistentDetailTask : null,
     activeSourceUrl,
     setDetail,
     setSummaryGenerationMeta,
-    setErrorMessage,
-    refreshLibraryItems
+    setErrorMessage
   });
   const isPersistentDetailTaskActive = Boolean(
     activePersistentDetailTask &&
@@ -262,6 +267,7 @@ export function useWorkbenchController() {
   };
 
   const handleLoadDemo = async (demoId: string) => {
+    const version = ++navigationVersion.current;
     setStatus("loading");
     setErrorMessage(null);
     setSummaryErrorMessage(null);
@@ -271,16 +277,18 @@ export function useWorkbenchController() {
 
     try {
       const response = await apiClient.getDemoDetail(demoId);
+      if (version !== navigationVersion.current) return;
       setDetail(response);
       setActiveDemoId(demoId);
     } catch (error) {
+      if (version !== navigationVersion.current) return;
       setStatus(detail ? "parsed" : "error");
       setErrorMessage(
         error instanceof Error ? error.message : "展示内容打开失败，请稍后重试。"
       );
       return;
     } finally {
-      setLoadingDemoId(null);
+      if (version === navigationVersion.current) setLoadingDemoId(null);
     }
 
     setStatus("parsed");
@@ -289,6 +297,7 @@ export function useWorkbenchController() {
   };
 
   const handleGoHome = () => {
+    navigationVersion.current++;
     setDetail(null);
     setActiveDemoId(null);
     setLoadingDemoId(null);
@@ -303,39 +312,17 @@ export function useWorkbenchController() {
     window.scrollTo({ behavior: "auto", left: 0, top: 0 });
   };
 
-  const handleOpenLibraryItem = async (item: LibraryItem) => {
+  const openRecord = async (videoId: string, recordKey?: string | null) => {
+    const version = ++navigationVersion.current;
     setStatus("loading");
     setErrorMessage(null);
     setSummaryErrorMessage(null);
     setLoadingDemoId(null);
-    setLoadingLibraryVideoId(item.video_id);
-    setActiveDemoId(null);
-
+    setLoadingLibraryVideoId(recordKey ?? videoId);
     try {
-      const response = await apiClient.getLibraryDetail(item.video_id);
-      setDetail(response);
-      setUrl(response.source_url);
-      setSummaryGenerationMeta(getSummaryMetaFromDetail(response));
-      setActiveTab("summary");
-      setStatus("parsed");
-      window.scrollTo({ behavior: "auto", left: 0, top: 0 });
-    } catch (error) {
-      setStatus(detail ? "parsed" : "error");
-      setErrorMessage(
-        error instanceof Error ? error.message : "历史记录打开失败，请稍后重试。"
-      );
-    } finally {
-      setLoadingLibraryVideoId(null);
-    }
-  };
-
-  const handleOpenTaskResult = async (videoId: string) => {
-    taskWorkspace.closeWorkspace();
-    setStatus("loading");
-    setErrorMessage(null);
-    setLoadingLibraryVideoId(videoId);
-    try {
-      const response = await apiClient.getLibraryDetail(videoId);
+      const response = await apiClient.getLibraryDetail(videoId, recordKey);
+      if (version !== navigationVersion.current) return;
+      if (recordKey && recordKey !== response.record_key) throw new Error("档案标识不匹配，请刷新列表。");
       setDetail(response);
       setActiveDemoId(null);
       setUrl(response.source_url);
@@ -344,11 +331,19 @@ export function useWorkbenchController() {
       setStatus("parsed");
       window.scrollTo({ behavior: "auto", left: 0, top: 0 });
     } catch (error) {
-      setStatus("error");
-      setErrorMessage(error instanceof Error ? error.message : "任务结果打开失败，请稍后重试。");
+      if (version !== navigationVersion.current) return;
+      setStatus(detail ? "parsed" : "error");
+      setErrorMessage(error instanceof Error ? error.message : "历史记录打开失败，请稍后重试。");
     } finally {
-      setLoadingLibraryVideoId(null);
+      if (version === navigationVersion.current) setLoadingLibraryVideoId(null);
     }
+  };
+
+  const handleOpenLibraryItem = (item: LibraryItem) => openRecord(item.video_id, item.record_key);
+
+  const handleOpenTaskResult = (videoId: string, recordKey?: string | null) => {
+    taskWorkspace.closeWorkspace();
+    return openRecord(videoId, recordKey);
   };
 
   const handleConfirmLibraryAction = async () => {
@@ -440,7 +435,11 @@ export function useWorkbenchController() {
     isRefreshing: isRefreshingLibrary,
     items: libraryItems,
     loadingVideoId: loadingLibraryVideoId,
-    processingVideoIds: new Set([...processingVideoIds, ...taskWorkspace.activeVideoIds]),
+    processingVideoIds: new Set([
+      ...processingVideoIds, ...taskWorkspace.activeRecordKeys,
+      ...libraryItems.filter((item) => !item.record_key && taskWorkspace.activeVideoIds.includes(item.video_id))
+        .map((item) => item.video_id)
+    ]),
     stats: libraryStats,
     onChangeFilter: setLibraryFilter,
     onClearAll: handleClearLibraryItems,

@@ -23,10 +23,11 @@ export function getLatestTaskForDetail(
   if (!detail) return null;
   const activeStatuses = new Set(["queued", "running", "waiting_retry"]);
   return tasks.reduce<ProcessingTaskItem | null>((latest, task) => {
-    if (!task || !(
-      task.video_id === detail.video.video_id ||
-      (isParseResponse(detail) && task.source_url === detail.source_url)
-    )) return latest;
+    if (!task || !isParseResponse(detail)) return latest;
+    const matches = task.record_key && detail.record_key
+      ? task.record_key === detail.record_key
+      : task.source_url === detail.source_url;
+    if (!matches) return latest;
     if (!latest) return task;
     const time = Date.parse(task.updated_at) || 0;
     const latestTime = Date.parse(latest.updated_at) || 0;

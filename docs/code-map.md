@@ -169,6 +169,8 @@ rg "关键词" backend `
 - `backend/app/services/obsidian_export_service.py`：Obsidian Markdown 导出。
 - `backend/app/services/text_normalization_service.py`：文本清理和规范化。
 - `backend/app/services/task_store.py`：批次、任务、关联、幂等、容量和检查点的 SQLite 存储。
+- `backend/app/services/processing_metrics.py` 保存进程内计数及最近 512 个阶段区间。
+- `backend/app/services/task_media.py` 登记任务临时音频，复核保留期、文件身份和任务终态。
 - `backend/app/services/task_runner.py`：单进程有界调度、阶段恢复、取消和资源编排。
 - `backend/app/services/processing_service.py`：持久任务的处理阶段，以及与兼容 API 共用的元数据合并和转写源选择。
 - `backend/app/routers/tasks.py`：批量任务 HTTP API。
