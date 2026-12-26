@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import wait
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -255,6 +256,9 @@ class TaskRunnerTests(unittest.TestCase):
             active = {"download": 0, "recognize": 0}
             peaks = {"download": 0, "recognize": 0}
             intervals: dict[str, list[tuple[float, float]]] = {"download": [], "recognize": []}
+            # 首个下载必须能独立完成。让第二个下载和首个识别在各自持槽时会合，
+            # 避免依赖调度和 SQLite 写入刚好落在几十毫秒的模拟处理窗口内。
+            overlap = threading.Barrier(2, timeout=3)
 
             def timed(stage, delay, result_factory):
                 def run(*args, **kwargs):
@@ -262,13 +266,17 @@ class TaskRunnerTests(unittest.TestCase):
                     with lock:
                         active[stage] += 1
                         peaks[stage] = max(peaks[stage], active[stage])
-                    time.sleep(delay)
-                    result = result_factory(*args, **kwargs)
-                    finished = time.monotonic()
-                    with lock:
-                        active[stage] -= 1
-                        intervals[stage].append((started, finished))
-                    return result
+                        ordinal = len(intervals[stage]) + active[stage]
+                    try:
+                        if (stage, ordinal) in {("download", 2), ("recognize", 1)}:
+                            overlap.wait()
+                        time.sleep(delay)
+                        return result_factory(*args, **kwargs)
+                    finally:
+                        finished = time.monotonic()
+                        with lock:
+                            active[stage] -= 1
+                            intervals[stage].append((started, finished))
                 return run
 
             def prepared(_url, output_dir, **_kwargs):
@@ -309,14 +317,19 @@ class TaskRunnerTests(unittest.TestCase):
                 patch("app.services.task_runner.check_and_increment_rate_limit", return_value=SimpleNamespace(allowed=True)),
             ):
                 runner.start()
-                deadline = time.monotonic() + 5
-                while time.monotonic() < deadline:
-                    snapshot = store.get_batch(batch_id)
-                    if snapshot and snapshot["stats"]["succeeded"] == 8:
-                        break
-                    time.sleep(0.02)
-                runner.stop()
+                try:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline and not overlap.broken:
+                        snapshot = store.get_batch(batch_id)
+                        if snapshot and snapshot["stats"]["succeeded"] == 8:
+                            break
+                        time.sleep(0.02)
+                finally:
+                    runner.stop()
+                    _, pending = wait(runner._futures, timeout=5)
 
+            self.assertFalse(pending, "停止调度后仍有未退出的任务")
+            self.assertFalse(overlap.broken, "第二个下载和首个识别未能同时持有各自的执行槽")
             snapshot = store.get_batch(batch_id)
             self.assertEqual(snapshot["stats"]["succeeded"], 8)
             self.assertLessEqual(peaks["download"], 2)
