@@ -118,7 +118,7 @@ export function TranscriptNoteWorkflow({
 
           {draftHighlights.length > 0 ? (
             <div className="grid gap-2">
-              {draftHighlights.map((highlight) => {
+              {draftHighlights.map((highlight, index) => {
                 const range = manualExcerptRange(highlight);
                 const position = sourcePositions.get(highlight.id);
                 const isEditing = editingHighlightId === highlight.id;
@@ -206,7 +206,10 @@ export function TranscriptNoteWorkflow({
                       />
                     ) : (
                       <p className="font-editorial text-sm leading-6 text-[var(--ink-soft)]">
-                        <LocatedText text={visibleText} hit={searchHit?.note_id === highlight.id ? searchHit : undefined} />
+                        <LocatedText
+                          text={visibleText}
+                          hit={searchHit?.note_id === highlight.id && searchHit.index === index ? searchHit : undefined}
+                        />
                       </p>
                     )}
                   </div>

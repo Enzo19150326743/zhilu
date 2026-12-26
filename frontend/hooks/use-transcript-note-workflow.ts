@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { newDraftEntry } from "@/lib/draft-identity";
 import { apiClient } from "@/lib/api";
 import {
   buildDraftTextMap,
@@ -60,6 +61,7 @@ export function useTranscriptNoteWorkflow({
   const lastSavedTextRef = useRef<Record<string, string>>(
     buildDraftTextMap(noteDraft?.highlights ?? [])
   );
+  const saveQueue = useRef(Promise.resolve());
   const activeSavePromisesRef = useRef<Set<Promise<NoteDraft>>>(new Set());
   const candidateHighlights = useMemo(
     () => summary?.highlights ?? [],
@@ -77,9 +79,12 @@ export function useTranscriptNoteWorkflow({
 
   const saveDraft = useCallback(
     (nextSourceUrl: string, nextDraft: NoteDraft): Promise<NoteDraft> => {
-      const request = onSaveNoteDraft(nextSourceUrl, nextDraft);
+      // Each PUT replaces the whole draft. Serialize snapshots so a slow edit
+      // cannot overwrite a later insertion or removal on the server.
+      const request = saveQueue.current.then(() => onSaveNoteDraft(nextSourceUrl, nextDraft));
       activeSavePromisesRef.current.add(request);
-      void request.finally(() => activeSavePromisesRef.current.delete(request));
+      const settled = () => { activeSavePromisesRef.current.delete(request); };
+      saveQueue.current = request.then(settled, settled);
       return request;
     },
     [onSaveNoteDraft]
@@ -301,13 +306,14 @@ export function useTranscriptNoteWorkflow({
   };
 
   const handleAddCandidate = async (highlight: SummaryHighlight) => {
-    const nextHighlight = normalizeCandidateHighlight(highlight, textSourceType);
-    if (savedHighlightIdentities.has(getHighlightIdentity(nextHighlight))) {
+    const candidate = normalizeCandidateHighlight(highlight, textSourceType);
+    if (savedHighlightIdentities.has(getHighlightIdentity(candidate))) {
       setDraftMessage("这条内容已经在“我的整理”中。");
       window.setTimeout(() => setDraftMessage(null), 1600);
       return;
     }
 
+    const nextHighlight = newDraftEntry(candidate, draftHighlights);
     await persistDraft(
       [...draftHighlights, nextHighlight],
       "已加入我的整理。",
@@ -322,7 +328,9 @@ export function useTranscriptNoteWorkflow({
       return;
     }
 
-    const nextHighlight = buildManualHighlightFromExcerpt(excerpt, textSourceType);
+    const nextHighlight = newDraftEntry(
+      buildManualHighlightFromExcerpt(excerpt, textSourceType), draftHighlights
+    );
     await persistDraft(
       [...draftHighlights, nextHighlight],
       "已加入我的整理。",
@@ -346,22 +354,29 @@ export function useTranscriptNoteWorkflow({
     }
 
     setIsExportingNote(true);
+    setDraftMessage(null);
     setDraftErrorMessage(null);
     try {
-      await Promise.allSettled([...activeSavePromisesRef.current]);
       Object.values(editSaveTimeoutsRef.current).forEach(window.clearTimeout);
       editSaveTimeoutsRef.current = {};
+      const outcomes = await Promise.allSettled([...activeSavePromisesRef.current]);
+      const failed = outcomes.find((outcome) => outcome.status === "rejected");
+      if (failed?.status === "rejected") {
+        setDraftErrorMessage(getNoteErrorMessage(failed.reason, "save") + " 本次未导出。");
+        return;
+      }
 
       const latestHighlights = draftHighlightsRef.current.map((highlight) => {
         const editedText = draftEditValues[highlight.id]?.trim();
         return editedText ? { ...highlight, text: editedText } : highlight;
       });
       const latestTextMap = buildDraftTextMap(latestHighlights);
-      const hasUnsavedChanges = latestHighlights.some(
-        (highlight) =>
+      const hasUnsavedChanges =
+        latestHighlights.length !== Object.keys(lastSavedTextRef.current).length ||
+        latestHighlights.some((highlight) =>
           latestTextMap[highlight.id]?.trim() !==
           (lastSavedTextRef.current[highlight.id] ?? "").trim()
-      );
+        );
       if (hasUnsavedChanges) {
         setIsSavingDraft(true);
         const savedDraft = await saveDraft(sourceUrl, {
@@ -410,7 +425,7 @@ export function useTranscriptNoteWorkflow({
     handleExportObsidianNote,
     handleRemoveHighlight,
     isExportingNote,
-    isSavingDraft,
+    isSavingDraft: isSavingDraft || isExportingNote,
     recentlyAddedHighlightId,
     savedHighlightIdentities,
     selectedExcerpt,

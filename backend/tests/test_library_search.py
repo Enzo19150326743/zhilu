@@ -79,6 +79,29 @@ class LibrarySearchTests(unittest.TestCase):
         library.clear_library_items()
         self.assertEqual(self.search("旧内容")["items"], [])
 
+    def test_legacy_traditional_text_uses_the_same_view_as_details(self):
+        episode = _build_parse_response("podcast", "asr_transcript")
+        episode.video.title = "录音专题"
+        episode.transcript.segments = [TranscriptSegment(start=0, end=3, text="录音示例")]
+        episode.transcript.plain_text = "录音示例"
+        episode.note_draft = NoteDraft(highlights=[SummaryHighlight(id="note", text="录音心得")])
+        library.upsert_library_item(episode)
+        # Recreate a legacy row without mutating the database from the read path.
+        with library._connect(immediate=True) as connection:
+            connection.execute("""UPDATE library_items
+                SET payload_json = replace(payload_json, '录音', '錄音'), title='錄音专题'""")
+        detail = library.get_library_detail(episode.video.video_id)
+        self.assertEqual(detail.transcript.plain_text, "录音示例")
+        for query in ("录音", "錄音"):
+            with self.subTest(query=query):
+                hit, = self.search(query)["items"]
+                self.assertEqual(hit["item"]["title"], detail.video.title)
+                self.assertEqual([m["kind"] for m in hit["matches"]], ["title", "note", "transcript"])
+                self.assertEqual([m["match"] for m in hit["matches"]], ["录音"] * 3)
+        with library._connect() as connection:
+            raw = connection.execute("SELECT payload_json FROM library_items").fetchone()[0]
+            self.assertIn("錄音", raw)
+
     def test_distinct_parts_and_error_sanitization(self):
         for i in (1, 2):
             part = _build_parse_response("video", "subtitle")

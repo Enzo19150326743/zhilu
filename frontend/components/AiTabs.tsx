@@ -6,7 +6,8 @@ import {
   MessageSquareText,
   ScrollText
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { repairDraftIds, resolveDraftMatch } from "@/lib/draft-identity";
 import { useTranscriptNoteWorkflow } from "@/hooks/use-transcript-note-workflow";
 import type {
   LibraryMatch,
@@ -96,8 +97,13 @@ export function AiTabs({
 }: AiTabsProps) {
   const visibleSummary = summaryDisplayState === "empty" ? null : summary;
   const [pointQuestion, setPointQuestion] = useState<string | null>(null);
+  const repairedDraft = useMemo(() => repairDraftIds(noteDraft), [noteDraft]);
+  const locatedHit = useMemo(
+    () => resolveDraftMatch(searchHit, noteDraft, repairedDraft),
+    [searchHit, noteDraft, repairedDraft]
+  );
   const noteWorkflow = useTranscriptNoteWorkflow({
-    noteDraft,
+    noteDraft: repairedDraft,
     sourceUrl,
     summary,
     textSourceType,
@@ -247,7 +253,7 @@ export function AiTabs({
         ) : null}
         {activeTab === "transcript" ? (
           <TranscriptTab
-            searchHit={searchHit}
+            searchHit={locatedHit}
             onBackToSearch={onBackToSearch}
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}

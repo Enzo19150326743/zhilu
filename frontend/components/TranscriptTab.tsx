@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { TranscriptNoteWorkflowState } from "@/hooks/use-transcript-note-workflow";
+import { excerptPositions } from "@/lib/excerpt-time";
 import { LocatedText } from "./LocatedText";
 import type { LibraryMatch, TranscriptPayload, TranscriptSegment } from "@/lib/types";
 import { IconActionButton } from "./IconActionButton";
@@ -112,25 +113,10 @@ export function TranscriptTab({
     </div>
   );
 
-  // A draft can outlive a transcription. Only link times that still match
-  // segment boundaries on this version of the active transcript.
-  const sourcePositions = useMemo(() => {
-    const positions = new Map<string, number>();
-    if (!hasTranscript || isShownotes || !transcript?.segments.length) return positions;
-    const starts = new Map<number, number>();
-    const ends = new Map<number, number>();
-    transcript.segments.forEach(({ start, end }, index) => {
-      if (!starts.has(start)) starts.set(start, index);
-      ends.set(end, index);
-    });
-    for (const note of draftHighlights) {
-      if (note.source_type && note.source_type !== textSourceType && note.source_type !== "transcript") continue;
-      const first = note.start == null ? undefined : starts.get(note.start);
-      const last = note.end == null ? undefined : ends.get(note.end);
-      if (first != null && last != null && first <= last) positions.set(note.id, first);
-    }
-    return positions;
-  }, [draftHighlights, hasTranscript, isShownotes, textSourceType, transcript]);
+  const sourcePositions = useMemo(
+    () => excerptPositions(hasTranscript ? transcript?.segments ?? [] : [], draftHighlights, textSourceType),
+    [draftHighlights, hasTranscript, textSourceType, transcript]
+  );
 
   useEffect(() => {
     if (!jump) return;

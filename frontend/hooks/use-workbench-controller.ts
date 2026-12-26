@@ -390,6 +390,11 @@ export function useWorkbenchController() {
       highlights: noteDraft.highlights,
       source_url: sourceUrl
     });
+    const confirmed = response.note_draft?.highlights;
+    if (!Array.isArray(confirmed) || confirmed.length !== noteDraft.highlights.length ||
+        confirmed.some((entry, index) => entry.id !== noteDraft.highlights[index].id)) {
+      throw new Error("服务返回的整理条目与本次保存不一致，请重试。");
+    }
 
     setDetail((currentDetail) => {
       if (

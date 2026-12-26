@@ -479,7 +479,8 @@ def list_recent_library_items(
 
 def search_library(request: LibrarySearchRequest) -> LibrarySearchResponse:
     """Page by matching archive rather than raw row or number of text hits."""
-    pattern = re.compile(re.escape(request.query), re.IGNORECASE)
+    query = text_normalization_service.to_simplified_chinese(request.query)
+    pattern = re.compile(re.escape(query), re.IGNORECASE)
     items = []
     skip = request.offset
     with _connect() as connection:
@@ -492,12 +493,20 @@ def search_library(request: LibrarySearchRequest) -> LibrarySearchResponse:
         )
         for row in rows:
             try:
-                payload = json.loads(row["payload_json"])
+                # Search the same normalized legacy text that opens in the
+                # workbench, without changing the raw record on disk.
+                payload = _read_payload(str(row["payload_json"]))
             except (ValueError, TypeError):
                 continue
             if not isinstance(payload, dict):
                 continue
-            result = search_item(_row_to_library_item(row, payload), payload, pattern, request.scope)
+            item = _row_to_library_item(row, payload)
+            video = payload.get("video")
+            if isinstance(video, dict):
+                item = item.model_copy(update={
+                    field: video[field] for field in ("title", "author") if isinstance(video.get(field), str)
+                })
+            result = search_item(item, payload, pattern, request.scope)
             if not result:
                 continue
             if skip:
