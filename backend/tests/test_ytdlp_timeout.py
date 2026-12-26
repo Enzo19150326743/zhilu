@@ -1,6 +1,5 @@
 import time
 import unittest
-from multiprocessing.queues import Queue
 from typing import Any
 from unittest.mock import patch
 
@@ -8,46 +7,11 @@ from fastapi import HTTPException
 
 from app.schemas import TranscriptPayload
 from app.services import ytdlp_service
-
-
-def sleeping_ytdlp_worker(
-    _: str, __: dict[str, Any], result_queue: Queue
-) -> None:
-    """
-    模拟外部平台长时间不返回的解析过程。
-    """
-    time.sleep(5)
-    result_queue.put({"status": "ok", "raw_info": {"id": "late_result"}})
-
-
-def bili_platform_rejected_worker(
-    _: str, __: dict[str, Any], result_queue: Queue
-) -> None:
-    """
-    模拟 B 站反爬或请求条件失败。
-    """
-    result_queue.put(
-        {
-            "status": "error",
-            "error_type": "DownloadError",
-            "message": "HTTP Error 412: Precondition Failed",
-        }
-    )
-
-
-def youtube_requires_verification_worker(
-    _: str, __: dict[str, Any], result_queue: Queue
-) -> None:
-    """
-    模拟 YouTube 要求登录或机器人验证。
-    """
-    result_queue.put(
-        {
-            "status": "error",
-            "error_type": "DownloadError",
-            "message": "Sign in to confirm you're not a bot",
-        }
-    )
+from tests.ytdlp_workers import (
+    bili_platform_rejected_worker,
+    sleeping_ytdlp_worker,
+    youtube_requires_verification_worker,
+)
 
 
 class YtdlpTimeoutTests(unittest.TestCase):
