@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.0-d84a2d" alt="Version v0.1.0">
+  <img src="https://img.shields.io/github/v/release/Enzo19150326743/zhilu?color=d84a2d" alt="最新发布版本">
   <img src="https://img.shields.io/badge/platform-Windows-201d18" alt="Windows">
   <img src="https://img.shields.io/badge/transcription-local--first-776b5d" alt="Local-first transcription">
   <img src="https://img.shields.io/badge/license-MIT-f4f0e7" alt="MIT License">
@@ -138,17 +138,11 @@ SenseVoiceSmall 在本机识别中文长视频、播客和多人对谈，优先�
 
 ## 三步启动
 
-**1. 准备环境**：Windows 10 / 11、Python 3.10+、Node.js 20+ 和 Git。
+**1. 准备环境**　在 Windows 10 / 11 上安装 Python 3.11 或更高版本（推荐 64 位 3.13）。请勾选添加到 PATH，在终端输入 `python --version` 检查。
 
-**2. 获取代码并启动**：
+**2. 下载并启动**　在 [Releases](https://github.com/Enzo19150326743/zhilu/releases/latest) 选择 `zhilu-<版本>-windows.zip`，完整解压到可写的新文件夹，双击 `启动网站.bat`。首次启动需联网安装 Python 依赖。
 
-```powershell
-git clone https://github.com/Enzo19150326743/zhilu.git
-cd zhilu
-.\启动网站.bat
-```
-
-也可以下载源码 ZIP，解压后双击 `启动网站.bat`。
+包内含预构建网页、FastAPI 后端源码、公开示例、启动与配置脚本、许可和使用说明。日常使用免装 Node.js。完整本地转写需另备 FFmpeg 和模型。抖音实验功能还需 Node.js 22 和 Edge 或 Chrome，并在 `frontend` 目录执行 `npm ci --omit=dev`。GitHub 的 Source code 压缩包适合开发，需要 Node.js 构建网页。
 
 **3. 配置 AI**：首次双击 `启动网站.bat` 且本机还没有 `backend/.env` 时，会自动弹出一个 Windows 配置窗口；它不是网页弹窗。
 
@@ -161,10 +155,10 @@ cd zhilu
 
 如果暂时跳过，链接解析、本地历史、已安装模型的本地语音识别和 Markdown 导出仍可使用；总结与问答使用基础降级结果，转写稿保留原始识别文本。首次启动后，这个窗口不会反复自动出现；需要修改时双击 `配置 AI.bat` 重新打开。
 
-配置完成后，启动器会创建项目虚拟环境、安装前后端依赖，并打开 `http://localhost:3000`。
+启动器会创建项目虚拟环境，启动本地后端和网页，自动打开 `http://127.0.0.1:3000`。运行期间保留两个服务窗口。升级前先关掉服务，备份 `backend/data` 和 `backend/.env`，请勿上传这些私人文件。
 
 > [!NOTE]
-> 这不是只运行 `npm install` 的纯前端项目。根目录启动器会同时管理 FastAPI 后端和 Next.js 前端；纯静态托管无法运行本地 ASR、历史库或 Obsidian 写入。
+> 本地转写、历史库和 Obsidian 写入依赖 FastAPI 后端。请从启动器进入，直接打开 HTML 文件无法使用完整功能。
 
 完整的安装、手动启动与 GPU 可选加速步骤见 [安装指南](./docs/installation.md)。
 
@@ -195,6 +189,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-public-r
 
 ## 开发
 
+源码开发建议使用 Python 3.13 和 Node.js 22。可以从 GitHub 下载源码，也可以用 `git clone https://github.com/Enzo19150326743/zhilu.git` 获取代码。在源码根目录双击 `启动网站.bat` 可启动开发服务器。手动启动方法如下。
+
 ```powershell
 # 后端
 cd backend
@@ -211,11 +207,15 @@ npm run dev
 最相关的本地检查：
 
 ```powershell
-backend\.venv\Scripts\python.exe -m unittest discover -s backend\tests -v
+cd backend
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+cd ..
 cd frontend
 npm run test:helpers
 npm run build
 ```
+
+在 Windows 上，Actions 会扫描公开文件，运行后端单测、前端辅助测试，构建网页并生成用户包。解压后会实际启动后端检查版本与内置示例，检查启动脚本和模型下载计划，并用模拟 API 对解压后的网页运行 Chromium 桌面测试。测试不下载模型或访问真实媒体。查看[自动发布](.github/RELEASE.md)了解如何验包和发布。
 
 当前目标与功能边界见 [产品说明](./docs/product.md)，项目入口见 [代码地图](./docs/code-map.md)，贡献方式见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 

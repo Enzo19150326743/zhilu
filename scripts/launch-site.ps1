@@ -4,6 +4,7 @@ $projectDir = Split-Path -Parent $PSScriptRoot
 $backendDir = Join-Path $projectDir "backend"
 $frontendDir = Join-Path $projectDir "frontend"
 $logPath = Join-Path $projectDir "launcher.log"
+$packaged = Test-Path -LiteralPath (Join-Path $frontendDir "site/index.html") -PathType Leaf
 $backendUrl = "http://127.0.0.1:8000/api/health"
 $frontendUrl = "http://127.0.0.1:3000"
 
@@ -155,6 +156,9 @@ if (-not (Test-Path (Join-Path $frontendDir "package.json"))) {
   throw "Frontend directory is invalid: $frontendDir"
 }
 
+& python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required (3.13 recommended)." }
+
 $backendEnvPath = Join-Path $backendDir ".env"
 if (-not (Test-Path -LiteralPath $backendEnvPath)) {
   Write-Host "[Setup] Configure your own AI API key (optional)..."
@@ -173,6 +177,7 @@ if (-not (Test-Path $pythonPath)) {
   Push-Location $backendDir
   try {
     python -m venv .venv
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the Python environment." }
   } finally {
     Pop-Location
   }
@@ -183,16 +188,18 @@ Write-LaunchLog "Checking Python dependencies"
 Push-Location $backendDir
 try {
   & $pythonPath -m pip install -r requirements.txt
+  if ($LASTEXITCODE -ne 0) { throw "Backend dependency installation failed." }
 } finally {
   Pop-Location
 }
 
-if (-not (Test-Path (Join-Path $frontendDir "node_modules"))) {
+if (-not $packaged -and -not (Test-Path (Join-Path $frontendDir "node_modules"))) {
   Write-Host "[Frontend] Installing npm dependencies..."
   Write-LaunchLog "Installing npm dependencies"
   Push-Location $frontendDir
   try {
     npm install
+    if ($LASTEXITCODE -ne 0) { throw "Frontend dependency installation failed." }
   } finally {
     Pop-Location
   }
@@ -207,18 +214,23 @@ Write-Host "[Backend] Waiting for FastAPI..."
 if (Wait-ForUrl -Url $backendUrl -TimeoutSeconds 45) {
   Write-LaunchLog "Backend is ready"
 } else {
-  Write-Host "[Warning] Backend was not ready after 45 seconds. The frontend will still start."
-  Write-Host "[Hint] Check the backend command window for errors."
   Write-LaunchLog "Backend wait timed out"
+  throw "Backend was not ready after 45 seconds. Check the backend command window."
 }
 
-Write-Host "[Frontend] Starting Next.js: $frontendUrl"
-Write-LaunchLog "Starting frontend"
-$frontendCommand = "cd /d `"$frontendDir`" && npm run dev -- --hostname 127.0.0.1 --port 3000"
-Start-Process -FilePath "cmd.exe" -ArgumentList "/k", $frontendCommand
+if ($packaged) {
+  Write-Host "[Frontend] Serving the packaged site: $frontendUrl"
+  Start-Process -FilePath $pythonPath -WorkingDirectory $frontendDir -ArgumentList @(
+    "-m", "http.server", "3000", "--bind", "127.0.0.1", "--directory", "site"
+  )
+} else {
+  Write-Host "[Frontend] Starting Next.js: $frontendUrl"
+  $frontendCommand = "cd /d `"$frontendDir`" && npm run dev -- --hostname 127.0.0.1 --port 3000"
+  Start-Process -FilePath "cmd.exe" -ArgumentList "/k", $frontendCommand
+}
 
 Write-Host ""
-Write-Host "[Frontend] Waiting for Next.js. First start can take more than 20 seconds..."
+Write-Host "[Frontend] Waiting for the site. First start can take more than 20 seconds..."
 if (-not (Wait-ForUrl -Url $frontendUrl -TimeoutSeconds 90)) {
   Write-LaunchLog "Frontend wait timed out"
   throw "Frontend was not ready after 90 seconds. Check the frontend command window for errors."

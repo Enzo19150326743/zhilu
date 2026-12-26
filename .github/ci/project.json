@@ -1,0 +1,8 @@
+{
+  "title": "知录",
+  "baseline": "0.1.0",
+  "files": {
+    "zhilu-{version}-windows.zip": "Windows 10/11 启动包，包含预构建前端和 Python 后端。"
+  },
+  "help": "安装 Python 3.11 及以上版本（推荐 64 位 3.13），解压到可写目录，双击启动网站.bat。首次启动需联网安装依赖。完整转写需要另备 FFmpeg 和模型。AI 功能需要自行配置密钥，抖音实验功能需要额外依赖。"
+}

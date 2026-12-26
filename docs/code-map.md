@@ -129,6 +129,11 @@ rg "关键词" backend `
 - `frontend/hooks/use-workbench-controller.ts`：首页、详情和任务的主控制器；单条提炼提交持久任务后在后台执行，仅同步用户当前查看的内容，不自动切换详情。
 - `frontend/hooks/use-transcript-note-workflow.ts`：我的整理的单一前端状态、自动保存、立即导出一致性和 Markdown 下载。
 
+## Windows 启动与打包
+
+- `scripts/launch-site.ps1` 在源码目录启动 Next.js，在下载包中使用 Python 提供预构建网页，两者都启动本地 FastAPI。
+- `.github/workflows/build.yml` 运行公开检查和原有测试，调用 `scripts/package-windows.py` 组装并解压验包，用 Playwright 测试解压后的网页。调度及发布见[自动发布](../.github/RELEASE.md)。
+
 ## 后端入口
 
 - `backend/app/main.py`：FastAPI 组装入口；仅负责生命周期、路由注册、统一错误处理与 CORS。

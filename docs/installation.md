@@ -1,18 +1,24 @@
 # 安装与启动
 
-知录当前以 Windows 本地使用为第一优先级。第一次启动需要联网安装 Python、npm 依赖；如果没有提前准备完整本地转写环境，第一次生成 AI 转写稿时还可能下载 SenseVoiceSmall 和 FSMN-VAD。
+知录当前以 Windows 本地使用为第一优先级。第一次启动需要联网安装 Python 依赖，源码版还需安装 npm 依赖；如果没有提前准备完整本地转写环境，第一次生成 AI 转写稿时还可能下载 SenseVoiceSmall 和 FSMN-VAD。
 
 ## 环境要求
 
 - Windows 10 或 Windows 11
-- Python 3.10 或更高版本
-- Node.js 20 或更高版本
+- Python 3.11 或更高版本，推荐 64 位 3.13。请确保终端能执行 `python --version`
+- 源码版或实验性抖音解析需要 Node.js，推荐 22
 - Git，可选；不使用 Git 时可以下载仓库 ZIP
 - ffmpeg，可选；音视频合并、辅助下载和部分转写链路需要
 
 当前开发环境已验证 Python 3.13、Node.js 24 和 ffmpeg 8。其他版本需要以 CI 与实际构建结果为准。
 
-## Windows 一键启动
+## Windows 启动包
+
+从 [Releases](https://github.com/Enzo19150326743/zhilu/releases/latest) 下载 `zhilu-<版本>-windows.zip`，完整解压到可写的新文件夹，双击 `启动网站.bat`。包内网页已经构建，启动器通过 Python 在本机提供网页与后端。首次启动可以跳过 AI 配置。转写依赖与模型另行准备。
+
+如需实验性抖音解析，安装 Node.js 22 和 Edge 或 Chrome，在 `frontend` 目录执行 `npm ci --omit=dev`。其他功能无需安装前端依赖。
+
+## 源码版一键启动
 
 ```powershell
 git clone https://github.com/Enzo19150326743/zhilu.git
@@ -72,7 +78,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-## 手动启动前端
+## 手动启动前端（源码版）
 
 另开一个 PowerShell 窗口：
 
@@ -101,7 +107,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-sensevoice-cuda.ps1
 Windows 全局 Python 或系统 `PATH`。CUDA wheel 体积较大，脚本已启用断点续传重试；
 安装结束会打印 `cuda_available` 和实际显卡名称。Windows CUDA 版 PyTorch 自带所需运行库，无需另外安装独立的 NVIDIA 运行库包。设备配置为 `auto` 时优先使用可用 GPU，也可使用同一 SenseVoice 模型的 CPU 设备；不会切换到另一种语音模型。
 
-## 构建生产前端
+## 构建生产前端（源码版）
 
 ```powershell
 cd frontend

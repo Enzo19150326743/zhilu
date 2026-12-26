@@ -1,0 +1,123 @@
+name: 知录 · 测试、打包与发布
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'ci/**']
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify 仅验包 · rehearse 上传临时草稿后清理 · publish 正式发布'
+        type: choice
+        options: [verify, rehearse, publish]
+        default: verify
+        required: true
+      version:
+        description: '版本号，例如 0.1.0（不带 v，仅验包可留空）'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: 版本与发布条件
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/ci -p 'test_*.py' -v
+      - name: 本次版本和操作
+        id: plan
+        env:
+          MODE: ${{ inputs.mode }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: python3 .github/ci/release.py plan
+
+  build:
+    needs: plan
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  verify:
+    name: 验包与发布预览
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages*
+          path: incoming
+      - name: 核对 ZIP 和清单，生成中文发布说明
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 .github/ci/release.py collect "$VERSION"
+          {
+            echo "### 知录 $VERSION · 验包通过"
+            echo '以下摘要属于本次 Actions 产物。正式下载请以 Releases 页面为准。'
+            echo
+            echo '```text'
+            cat out/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-preview
+          path: |
+            out/SHA256SUMS.txt
+            out/notes.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  release:
+    name: ${{ needs.plan.outputs.action }} · v${{ needs.plan.outputs.version }}
+    needs: [plan, verify]
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       (inputs.mode == 'rehearse' || inputs.mode == 'publish'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: releases
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: 确认正在发布的提交仍是 main 最新版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: incoming
+      - name: 比对本轮验包结果并上传
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          MODE: ${{ needs.plan.outputs.action }}
+        run: |
+          mkdir out
+          cp incoming/packages*/*.zip incoming/release-preview/{SHA256SUMS.txt,notes.md} out/
+          (cd out && sha256sum --check SHA256SUMS.txt)
+          python3 .github/ci/release.py "$VERSION" "$MODE"

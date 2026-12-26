@@ -15,7 +15,7 @@
 
 直接打开 Git 仓库根目录开发。当前产品边界见 [产品说明](./docs/product.md)，模块入口见 [代码地图](./docs/code-map.md)。本机辅助工具、凭据和浏览器资料放在 `.local/`，业务运行数据留在 `backend/data/`；这些内容不进入 Git。
 
-建议使用 Windows 10/11、Python 3.10+、Node.js 20+ 和 FFmpeg。完整步骤见 [安装说明](./docs/installation.md)，环境变量见 [配置说明](./docs/configuration.md)。
+建议使用 Windows 10/11、Python 3.11+、Node.js 22 和 FFmpeg。完整步骤见 [安装说明](./docs/installation.md)，环境变量见 [配置说明](./docs/configuration.md)。
 
 ```powershell
 git clone https://github.com/Enzo19150326743/zhilu.git
