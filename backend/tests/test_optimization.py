@@ -40,7 +40,7 @@ class LibraryRegressionTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "library.db"
+        self.path = Path(folder.name).resolve() / "library.db"
         self.enterContext(patch.object(lib, "DATABASE_PATH", self.path))
 
     def test_exact_part_lookup_execution_and_safe_delete(self):

@@ -83,7 +83,8 @@ class TaskRunnerTests(unittest.TestCase):
             task["target"] = "parse_only"
             task["settings"]["asr_engine"] = "removed-engine"
             detail = build_detail("https://example.com/legacy", transcript=True)
-            runner = TaskRunner(store, task_root=Path(directory) / "task-media")
+            # macOS temp paths can contain a /var symlink. Use a real fixture root.
+            runner = TaskRunner(store, task_root=Path(directory).resolve() / "task-media")
             with (
                 patch("app.services.task_runner.get_library_detail_by_source_url", return_value=detail),
                 patch("app.services.task_runner.parse_and_persist", return_value=detail),
@@ -167,7 +168,7 @@ class TaskRunnerTests(unittest.TestCase):
                     return PreparedTranscriptionMedia(path=media_path, audio_download_seconds=1)
 
                 runner = TaskRunner(
-                    store, poll_seconds=0.005, task_root=Path(directory) / "tasks"
+                    store, poll_seconds=0.005, task_root=Path(directory).resolve() / "tasks"
                 )
                 runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
                 with (
@@ -219,7 +220,7 @@ class TaskRunnerTests(unittest.TestCase):
                 store,
                 worker_count=3,
                 poll_seconds=0.005,
-                task_root=Path(directory) / "task-media",
+                task_root=Path(directory).resolve() / "task-media",
             )
             runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
             with (
@@ -292,7 +293,7 @@ class TaskRunnerTests(unittest.TestCase):
                 store,
                 worker_count=4,
                 poll_seconds=0.005,
-                task_root=Path(directory) / "task-media",
+                task_root=Path(directory).resolve() / "task-media",
             )
             runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
             with (
