@@ -16,6 +16,8 @@ from app.database import connect_database
 from app.paths import DATABASE_PATH
 from app.schemas import (
     LibraryItem,
+    LibrarySearchRequest,
+    LibrarySearchResponse,
     LibraryStatsResponse,
     NoteDraft,
     ParseResponse,
@@ -26,6 +28,7 @@ from app.schemas import (
     TranscriptSegment,
 )
 from app.services import text_normalization_service
+from app.services.library_search import search_item
 from app.services.processing_metrics import measure
 from app.services.text_normalization_service import simplify_text_payload
 from app.services.transcript_identity_service import build_transcript_fingerprint
@@ -474,6 +477,38 @@ def list_recent_library_items(
     return [_row_to_library_item(row) for row in rows]
 
 
+def search_library(request: LibrarySearchRequest) -> LibrarySearchResponse:
+    """Page by matching archive rather than raw row or number of text hits."""
+    pattern = re.compile(re.escape(request.query), re.IGNORECASE)
+    items = []
+    skip = request.offset
+    with _connect() as connection:
+        # Iterate in recent order. Do not materialize an entire library of long
+        # transcripts in memory or hold an SQLite cursor across UI requests.
+        rows = connection.execute(
+            """SELECT video_id, source_url, title, author, platform, thumbnail, duration,
+                      has_transcript, summary_status, summary_model, updated_at, payload_json
+               FROM library_items ORDER BY updated_at DESC, rowid DESC"""
+        )
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            result = search_item(_row_to_library_item(row, payload), payload, pattern, request.scope)
+            if not result:
+                continue
+            if skip:
+                skip -= 1
+                continue
+            if len(items) == request.limit:
+                return LibrarySearchResponse(items=items, has_more=True)
+            items.append(result)
+    return LibrarySearchResponse(items=items, has_more=False)
+
+
 def get_library_stats() -> LibraryStatsResponse:
     with _connect() as connection:
         source = "read_source" if _projection_ready(connection) else _LEGACY_SOURCE
@@ -784,12 +819,12 @@ def _ensure_optional_column(
         connection.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_definition}")
 
 
-def _row_to_library_item(row: sqlite3.Row) -> LibraryItem:
+def _row_to_library_item(row: sqlite3.Row, payload: dict | None = None) -> LibraryItem:
     if "read_media" in row.keys():
         media_type = _optional_text(row["read_media"])
         text_source_type = _optional_text(row["read_source"])
     else:
-        media_type, text_source_type = _extract_media_metadata(row["payload_json"])
+        media_type, text_source_type = _extract_media_metadata(payload if payload is not None else row["payload_json"])
 
     return LibraryItem(
         record_key=record_key(row["source_url"]),
@@ -813,7 +848,7 @@ def _row_to_library_item(row: sqlite3.Row) -> LibraryItem:
 
 def _extract_media_metadata(payload_json: Any) -> tuple[str | None, str | None]:
     try:
-        payload = json.loads(str(payload_json))
+        payload = payload_json if isinstance(payload_json, dict) else json.loads(str(payload_json))
     except (json.JSONDecodeError, TypeError):
         logger.debug("failed to parse library payload metadata")
         return None, None

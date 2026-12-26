@@ -12,6 +12,8 @@ from app.schemas import (
     LibraryDeleteResponse,
     LibraryListResponse,
     LibraryStatsResponse,
+    LibrarySearchRequest,
+    LibrarySearchResponse,
     NoteDraft,
     NoteDraftUpdateRequest,
     NoteDraftUpdateResponse,
@@ -27,6 +29,7 @@ from app.services.library_service import (
     get_library_detail,
     get_library_stats,
     list_recent_library_items,
+    search_library,
     update_note_draft_for_source_url,
 )
 from app.services.obsidian_export_service import (
@@ -53,6 +56,19 @@ def list_recent_library(
     return LibraryListResponse(
         items=list_recent_library_items(limit=limit, library_filter=filter)
     )
+
+
+@router.post("/api/library/search", response_model=LibrarySearchResponse)
+def search_local_library(request: LibrarySearchRequest) -> LibrarySearchResponse:
+    """Keep private terms out of the URL and search local content only."""
+    try:
+        return search_library(request)
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=503, detail={
+            "success": False,
+            "error_code": "LIBRARY_SEARCH_UNAVAILABLE",
+            "message": "暂时无法读取本地档案，请稍后重试。",
+        }) from error
 
 
 @router.get("/api/library/stats", response_model=LibraryStatsResponse)

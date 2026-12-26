@@ -1,6 +1,7 @@
 import json
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 from app.services.deepseek_client import (
     AiResultUncertain,
@@ -61,6 +62,16 @@ class FakeHttpConnection:
 
 
 class DeepSeekClientTests(unittest.TestCase):
+    def setUp(self):
+        # Connections below are synthetic. DNS must be synthetic too, otherwise
+        # offline CI fails before the HTTP error/retry logic is exercised.
+        dns = patch(
+            "app.services.http_fetch_service.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("1.1.1.1", 443))],
+        )
+        dns.start()
+        self.addCleanup(dns.stop)
+
     def test_retries_explicit_rate_limit_before_success(self) -> None:
         """
         明确被限流后允许有限重试。

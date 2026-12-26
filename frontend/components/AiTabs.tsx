@@ -9,6 +9,7 @@ import {
 import { useState } from "react";
 import { useTranscriptNoteWorkflow } from "@/hooks/use-transcript-note-workflow";
 import type {
+  LibraryMatch,
   MindmapMeta,
   NoteDraft,
   SummaryDisplayState,
@@ -25,6 +26,8 @@ type TabKey = "summary" | "mindmap" | "qa" | "transcript";
 
 interface AiTabsProps {
   activeTab: TabKey;
+  searchHit?: LibraryMatch;
+  onBackToSearch: () => void;
   canSummarize: boolean;
   canTranscribe: boolean;
   hasTranscript: boolean;
@@ -64,6 +67,8 @@ const tabs: Array<{
 
 export function AiTabs({
   activeTab,
+  searchHit,
+  onBackToSearch,
   canSummarize,
   canTranscribe,
   hasTranscript,
@@ -242,6 +247,8 @@ export function AiTabs({
         ) : null}
         {activeTab === "transcript" ? (
           <TranscriptTab
+            searchHit={searchHit}
+            onBackToSearch={onBackToSearch}
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}
             isTranscribing={isTranscribing}

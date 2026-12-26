@@ -9,6 +9,7 @@ from app.schemas import (
     ParseResponse,
     SummaryHighlight,
 )
+from app.services.excerpt_time import manual_range, timestamp
 from app.services.processing_metrics import measure
 from app.services.library_service import get_library_detail_by_source_url
 from app.services.summarize_service import UNIVERSAL_KNOWLEDGE_DRAFT_VERSION
@@ -212,10 +213,14 @@ def _format_highlights(
 ) -> str:
     blocks = []
     for index, highlight in enumerate(highlights, start=1):
+        position = manual_range(highlight.model_dump())
+        heading = f"### 整理 {index}"
+        if position:
+            heading += f" · 原片段 {timestamp(position[0])}–{timestamp(position[1])}"
         blocks.append(
             "\n".join(
                 [
-                    f"### 整理 {index}",
+                    heading,
                     highlight.text.strip(),
                     _format_highlight_reason(highlight),
                 ]
@@ -244,18 +249,22 @@ def _deduplicate_highlights(
     highlights: list[SummaryHighlight],
 ) -> list[SummaryHighlight]:
     deduplicated_highlights: list[SummaryHighlight] = []
-    seen_texts: set[str] = set()
+    seen: set[tuple] = set()
     for highlight in highlights:
         normalized_text = _normalize_highlight_text(highlight.text)
-        if not normalized_text or normalized_text in seen_texts:
+        identity = (
+            normalized_text, highlight.source, highlight.source_type,
+            manual_range(highlight.model_dump()),
+        )
+        if not normalized_text or identity in seen:
             continue
-        seen_texts.add(normalized_text)
+        seen.add(identity)
         deduplicated_highlights.append(highlight)
     return deduplicated_highlights
 
 
 def _normalize_highlight_text(text: str) -> str:
-    return re.sub(r"\s+", "", text)
+    return " ".join(text.split())
 
 
 def _infer_content_type(detail: ParseResponse) -> str:

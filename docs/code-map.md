@@ -104,6 +104,7 @@ rg "关键词" backend `
 - `frontend/components/LandingHero.tsx`：未解析首页和 URL 输入入口。
 - `frontend/components/UrlInput.tsx`：工作台顶部 URL 输入。
 - `frontend/components/RecentLibrary.tsx`：最近解析列表、本地历史打开、删除、清空、加载更多。
+- `frontend/components/LibrarySearch.tsx`、`hooks/use-library-search.ts`、`components/LocatedText.tsx`：跨档案搜索、请求取消和原文定位。
 - `frontend/components/VideoPreviewCard.tsx`：媒体预览卡片。
 - `frontend/components/FormatSelector.tsx`：格式列表和下载入口。
 - `frontend/components/AiTabs.tsx`：总结、导图、问答、原文 Tab 容器；持有共享的“我的整理”状态和稳定导出入口。
@@ -145,6 +146,8 @@ rg "关键词" backend `
 
 ## 后端服务地图
 
+- `backend/app/services/library_search.py`：本地可见文本匹配与预览，内容库查询入口在 `library_service.py`。
+- `backend/app/services/excerpt_time.py`：手动摘录的时间校验与导出格式。
 - `backend/app/services/media_source_service.py`：媒体源 Adapter 分发入口；当前按抖音、小宇宙、B 站、小红书、默认 yt-dlp 的顺序分派。
 - `backend/app/services/ytdlp_service.py`：默认视频源元数据解析、格式标准化、下载。
 - `backend/app/services/bilibili_service.py`：B 站专用认证状态、播放流、转写源和下载链路。

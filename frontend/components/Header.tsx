@@ -18,9 +18,12 @@ export function Header({ activeTaskCount = 0, onHomeClick, onTasksClick }: Heade
           onClick={onHomeClick}
           title="返回首页"
         >
-          <div
-            aria-hidden="true"
-            className="h-11 w-11 shrink-0 rounded-2xl bg-zinc-950"
+          <img
+            src="/favicon.svg"
+            alt=""
+            width={44}
+            height={44}
+            className="h-11 w-11 shrink-0 motion-safe:transition-transform motion-safe:group-hover:-rotate-6"
           />
           <div className="flex min-w-0 items-center gap-2">
             <div className="min-w-0">

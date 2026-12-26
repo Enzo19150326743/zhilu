@@ -49,6 +49,26 @@ class ObsidianExportServiceTests(unittest.TestCase):
         self.assertNotIn(ai_candidate_text, markdown)
         self.assertNotIn("## AI 候选摘录", markdown)
 
+    def test_manual_ranges_are_preserved_across_repeated_text(self) -> None:
+        repeated = dict(text="一句话出现两次。", source="manual", source_type="subtitle")
+        detail = _build_parse_response(summary_highlights=[], note_draft=NoteDraft(highlights=[
+            SummaryHighlight(id="first", start=0, end=1.25, **repeated),
+            SummaryHighlight(id="same", start=0, end=1.25, **repeated),
+            SummaryHighlight(id="later", start=3625.5, end=3627, **repeated),
+            SummaryHighlight(id="generated", text="已确认候选", source="ai", start=8, end=17),
+            SummaryHighlight(id="public", text="公开笔记", source="manual",
+                             source_type="shownotes", start=1, end=17),
+            SummaryHighlight(id="bad", text="旧稿", source="manual", start=20, end=10),
+            SummaryHighlight(id="absent", text="我的笔记", source="manual"),
+        ]))
+        markdown = build_obsidian_markdown(detail)
+        self.assertEqual(markdown.count(repeated["text"]), 2)
+        self.assertIn("### 整理 1 · 原片段 00:00–00:01.25", markdown)
+        self.assertIn("### 整理 2 · 原片段 01:00:25.5–01:00:27", markdown)
+        self.assertEqual(markdown.count(" · 原片段 "), 2)
+        self.assertIn("已确认候选", markdown)
+        self.assertIn("我的笔记", markdown)
+
     def test_ai_candidates_are_excluded_without_confirmation(self) -> None:
         """
         没有确认任何摘录时，AI 候选不进入导出文档。

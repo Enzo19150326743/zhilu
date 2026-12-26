@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useDemoLibrary } from "@/hooks/use-demo-library";
 import { useLibraryProcessingWorkflows } from "@/hooks/use-library-processing-workflows";
+import { useLibrarySearch } from "@/hooks/use-library-search";
 import { useLibraryWorkspace } from "@/hooks/use-library-workspace";
 import { useSummaryWorkflow } from "@/hooks/use-summary-workflow";
 import { useTaskWorkspace } from "@/hooks/use-task-workspace";
@@ -15,6 +16,7 @@ import type {
   AppStatus,
   DemoDetail,
   LibraryItem,
+  LibraryMatch,
   NoteDraft,
   ParseResponse,
   SummaryDisplayState
@@ -61,6 +63,8 @@ export function useWorkbenchController() {
     setFilter: setLibraryFilter,
     stats: libraryStats
   } = useLibraryWorkspace({ onError: setErrorMessage });
+  const search = useLibrarySearch();
+  const [origin, setOrigin] = useState<{ url: string; hit: LibraryMatch } | null>(null);
   const [activeDemoId, setActiveDemoId] = useState<string | null>(null);
   const [loadingDemoId, setLoadingDemoId] = useState<string | null>(null);
   const [loadingLibraryVideoId, setLoadingLibraryVideoId] = useState<string | null>(
@@ -297,6 +301,8 @@ export function useWorkbenchController() {
   };
 
   const handleGoHome = () => {
+    if (origin && search.search) search.submit();
+    setOrigin(null);
     navigationVersion.current++;
     setDetail(null);
     setActiveDemoId(null);
@@ -312,7 +318,7 @@ export function useWorkbenchController() {
     window.scrollTo({ behavior: "auto", left: 0, top: 0 });
   };
 
-  const openRecord = async (videoId: string, recordKey?: string | null) => {
+  const openRecord = async (videoId: string, recordKey?: string | null, hit?: LibraryMatch) => {
     const version = ++navigationVersion.current;
     setStatus("loading");
     setErrorMessage(null);
@@ -327,7 +333,8 @@ export function useWorkbenchController() {
       setActiveDemoId(null);
       setUrl(response.source_url);
       setSummaryGenerationMeta(getSummaryMetaFromDetail(response));
-      setActiveTab("summary");
+      setOrigin(hit ? { url: response.source_url, hit } : null);
+      setActiveTab(hit && hit.kind !== "title" && hit.kind !== "author" ? "transcript" : "summary");
       setStatus("parsed");
       window.scrollTo({ behavior: "auto", left: 0, top: 0 });
     } catch (error) {
@@ -339,7 +346,8 @@ export function useWorkbenchController() {
     }
   };
 
-  const handleOpenLibraryItem = (item: LibraryItem) => openRecord(item.video_id, item.record_key);
+  const handleOpenLibraryItem = (item: LibraryItem, hit?: LibraryMatch) =>
+    openRecord(item.video_id, item.record_key, hit);
 
   const handleOpenTaskResult = (videoId: string, recordKey?: string | null) => {
     taskWorkspace.closeWorkspace();
@@ -424,6 +432,7 @@ export function useWorkbenchController() {
       ? "删除这条档案？"
       : "清空全部档案？此操作无法撤销。";
   const libraryViewProps = {
+    search,
     activeVideoId: activeLibraryVideoId,
     canLoadMore: canLoadMoreLibraryItems,
     copiedVideoId: copiedLibraryVideoId,
@@ -468,6 +477,8 @@ export function useWorkbenchController() {
     ? {
         aiTabsProps: {
           activeTab,
+          searchHit: origin?.url === activeSourceUrl ? origin?.hit : undefined,
+          onBackToSearch: handleGoHome,
           canSummarize,
           canTranscribe,
           hasTranscript: hasUsableContentText,

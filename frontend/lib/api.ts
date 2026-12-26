@@ -10,6 +10,8 @@ import type {
   LibraryFilter,
   LibraryListResponse,
   LibraryStatsResponse,
+  LibrarySearchResponse,
+  LibrarySearchScope,
   NoteDraftUpdateRequest,
   NoteDraftUpdateResponse,
   ObsidianNoteExportRequest,
@@ -35,6 +37,7 @@ interface RequestJsonOptions {
   body?: unknown;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 type ErrorPayload =
@@ -118,6 +121,9 @@ async function requestJson<T>(
   options: RequestJsonOptions = {}
 ): Promise<T> {
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (options.signal?.aborted) cancel();
+  else options.signal?.addEventListener("abort", cancel, { once: true });
   const timeoutId = window.setTimeout(
     () => controller.abort(),
     options.timeoutMs ?? 15000
@@ -175,6 +181,7 @@ async function requestJson<T>(
 
     throw error;
   } finally {
+    options.signal?.removeEventListener("abort", cancel);
     window.clearTimeout(timeoutId);
   }
 }
@@ -297,6 +304,15 @@ export const apiClient = {
     const query = new URLSearchParams({ filter, limit: String(limit) });
     return requestJson<LibraryListResponse>(`/api/library/recent?${query}`, {
       timeoutMs: 3000
+    });
+  },
+  searchLibrary(
+    query: string, scope: LibrarySearchScope, offset: number, signal: AbortSignal
+  ): Promise<LibrarySearchResponse> {
+    return requestJson<LibrarySearchResponse>("/api/library/search", {
+      body: { query, scope, offset },
+      method: "POST",
+      signal
     });
   },
   getLibraryStats(): Promise<LibraryStatsResponse> {

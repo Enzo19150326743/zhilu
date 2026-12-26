@@ -10,9 +10,10 @@ import {
   Plus,
   Search
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TranscriptNoteWorkflowState } from "@/hooks/use-transcript-note-workflow";
-import type { TranscriptPayload } from "@/lib/types";
+import { LocatedText } from "./LocatedText";
+import type { LibraryMatch, TranscriptPayload, TranscriptSegment } from "@/lib/types";
 import { IconActionButton } from "./IconActionButton";
 import { TranscriptNoteWorkflow } from "./TranscriptNoteWorkflow";
 import { TranscribeRequiredState } from "./TranscribeRequiredState";
@@ -26,6 +27,8 @@ import {
 } from "@/lib/transcript-workbench";
 
 interface TranscriptTabProps {
+  searchHit?: LibraryMatch;
+  onBackToSearch: () => void;
   canTranscribe: boolean;
   hasTranscript: boolean;
   isTranscribing: boolean;
@@ -39,6 +42,8 @@ interface TranscriptTabProps {
   onTranscribe: () => void;
 }
 export function TranscriptTab({
+  searchHit,
+  onBackToSearch,
   canTranscribe,
   hasTranscript,
   isTranscribing,
@@ -51,6 +56,9 @@ export function TranscriptTab({
   videoTitle,
   onTranscribe
 }: TranscriptTabProps) {
+  const landingRef = useRef<HTMLDivElement>(null);
+  const [missingHit, setMissingHit] = useState(false);
+  const [jump, setJump] = useState<{ index: number } | null>(null);
   const [hasCopied, setHasCopied] = useState(false);
   const [hasExported, setHasExported] = useState(false);
   const [transcriptQuery, setTranscriptQuery] = useState("");
@@ -82,6 +90,54 @@ export function TranscriptTab({
   useEffect(() => {
     setTranscriptQuery("");
   }, [sourceUrl, transcript]);
+
+  useEffect(() => {
+    if (!searchHit || searchHit.kind === "title" || searchHit.kind === "author") return;
+    const target = landingRef.current?.querySelector<HTMLElement>("[data-library-match]");
+    setMissingHit(!target);
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    }
+  }, [searchHit]);
+
+  const searchOrigin = searchHit && (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--accent)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink-soft)]">
+      <span className="[overflow-wrap:anywhere]">
+        {missingHit ? "档案内容有变化，请重新搜索。" : "来自档案搜索 · " + searchHit.match}
+      </span>
+      <button className="min-h-8 font-semibold text-[var(--accent-deep)]" type="button" onClick={onBackToSearch}>
+        返回搜索结果
+      </button>
+    </div>
+  );
+
+  // A draft can outlive a transcription. Only link times that still match
+  // segment boundaries on this version of the active transcript.
+  const sourcePositions = useMemo(() => {
+    const positions = new Map<string, number>();
+    if (!hasTranscript || isShownotes || !transcript?.segments.length) return positions;
+    const starts = new Map<number, number>();
+    const ends = new Map<number, number>();
+    transcript.segments.forEach(({ start, end }, index) => {
+      if (!starts.has(start)) starts.set(start, index);
+      ends.set(end, index);
+    });
+    for (const note of draftHighlights) {
+      if (note.source_type && note.source_type !== textSourceType && note.source_type !== "transcript") continue;
+      const first = note.start == null ? undefined : starts.get(note.start);
+      const last = note.end == null ? undefined : ends.get(note.end);
+      if (first != null && last != null && first <= last) positions.set(note.id, first);
+    }
+    return positions;
+  }, [draftHighlights, hasTranscript, isShownotes, textSourceType, transcript]);
+
+  useEffect(() => {
+    if (!jump) return;
+    const row = landingRef.current?.querySelector<HTMLElement>(`[data-segment-index="${jump.index}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  }, [jump]);
 
   const handleCopy = async () => {
     if (!activeTranscript) {
@@ -165,6 +221,12 @@ export function TranscriptTab({
 
   const renderNoteWorkflow = () => (
     <TranscriptNoteWorkflow
+      searchHit={searchHit?.kind === "note" ? searchHit : undefined}
+      sourcePositions={sourcePositions}
+      onLocate={(index) => {
+        setTranscriptQuery("");
+        setJump({ index });
+      }}
       candidateHighlights={candidateHighlights}
       draftEditStatuses={draftEditStatuses}
       draftEditValues={draftEditValues}
@@ -184,7 +246,9 @@ export function TranscriptTab({
 
   if (!activeTranscript || !hasTranscript) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" ref={landingRef}>
+        {searchOrigin}
+        {draftHighlights.length > 0 && renderNoteWorkflow()}
         <TranscribeRequiredState
           canTranscribe={canTranscribe}
           description="未检测到平台字幕时，可以从公开媒体音频生成转写稿，再用于总结、摘录、导图和问答。"
@@ -201,21 +265,23 @@ export function TranscriptTab({
     );
   }
 
-  const shownotesParagraphs = activeTranscript.plain_text
+  const untimedParagraphs: TranscriptSegment[] = activeTranscript.plain_text
     .split(/\n+/)
     .map((paragraph) => paragraph.trim())
     .filter(Boolean)
     .map((paragraph) => ({ end: 0, start: 0, text: paragraph }));
+  const segments = activeTranscript.segments.length ? activeTranscript.segments : untimedParagraphs;
   const normalizedTranscriptQuery = transcriptQuery.trim().toLocaleLowerCase("zh-CN");
   const visibleSegments = normalizedTranscriptQuery
-    ? activeTranscript.segments.filter((segment) =>
+    ? segments.filter((segment) =>
         segment.text.toLocaleLowerCase("zh-CN").includes(normalizedTranscriptQuery)
       )
-    : activeTranscript.segments;
+    : segments;
 
   if (isShownotes) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" ref={landingRef}>
+        {searchOrigin}
         {renderSelectionToolbar()}
         <section className="rounded-[2px] bg-[#f7ead9] p-4 shadow-[inset_0_0_0_1px_rgba(180,83,9,0.16)]">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -231,7 +297,7 @@ export function TranscriptTab({
                   {sourceHint}
                 </p>
                 <p className="mt-2 text-xs leading-5 text-[#7a4a1f]">
-                  共 {shownotesParagraphs.length} 个原文段落。它适合快速了解节目主题；如果要按完整对话总结，请先生成转写稿。
+                  共 {untimedParagraphs.length} 个原文段落。它适合快速了解节目主题；如果要按完整对话总结，请先生成转写稿。
                 </p>
               </div>
             </div>
@@ -267,15 +333,16 @@ export function TranscriptTab({
             }}
           >
             <div className="mx-auto max-w-3xl space-y-5">
-              {shownotesParagraphs.map((segment, index) => (
+              {untimedParagraphs.map((segment, index) => (
                 <div className="group" key={`${index}-${segment.text}`}>
                   <p
                     className="transcript-excerpt-text whitespace-pre-wrap text-base leading-8 text-[var(--ink-soft)]"
-                    data-excerpt-end={segment.end}
-                    data-excerpt-start={segment.start}
                     data-transcript-excerpt="true"
                   >
-                    {segment.text}
+                    <LocatedText
+                      text={segment.text}
+                      hit={searchHit?.kind === "shownotes" && searchHit.index === index ? searchHit : undefined}
+                    />
                   </p>
                 </div>
               ))}
@@ -294,7 +361,8 @@ export function TranscriptTab({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" ref={landingRef}>
+      {searchOrigin}
       {renderSelectionToolbar()}
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,0.48fr)] lg:items-start">
         <div className="min-w-0">
@@ -339,14 +407,16 @@ export function TranscriptTab({
             }}
           >
             {visibleSegments.length > 0 ? (
-              visibleSegments.map((segment) => (
+              visibleSegments.map((segment, index) => (
                 <div
-                  className="grid gap-3 border-b border-[var(--line-strong)] bg-[var(--paper-raised)] px-4 py-3 last:border-b-0 sm:grid-cols-[86px_minmax(0,1fr)]"
-                  key={`${segment.start}-${segment.end}-${segment.speaker ?? ""}-${segment.text}`}
+                  className="grid gap-3 border-b border-[var(--line-strong)] bg-[var(--paper-raised)] px-4 py-3 last:border-b-0 focus:bg-[var(--accent-soft)] focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-[var(--accent-deep)] sm:grid-cols-[86px_minmax(0,1fr)]"
+                  tabIndex={-1}
+                  data-segment-index={normalizedTranscriptQuery ? undefined : index}
+                  key={`${index}-${segment.start}-${segment.end}`}
                 >
                   <div className="select-none space-y-1">
                     <div className="mono text-xs text-[var(--muted)]">
-                      {formatTimestamp(segment.start)}
+                      {segment.end > segment.start ? formatTimestamp(segment.start) : "段落 " + (index + 1)}
                     </div>
                     {segment.speaker ? (
                       <span className="inline-flex max-w-[76px] truncate rounded-[2px] bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
@@ -360,7 +430,13 @@ export function TranscriptTab({
                     data-excerpt-start={segment.start}
                     data-transcript-excerpt="true"
                   >
-                    {segment.text}
+                    <LocatedText
+                      text={segment.text}
+                      hit={searchHit?.kind === "transcript" && !normalizedTranscriptQuery &&
+                        searchHit.index === index && (searchHit.start == null || (
+                          searchHit.start === segment.start && searchHit.end === segment.end
+                        )) ? searchHit : undefined}
+                    />
                   </p>
                 </div>
               ))

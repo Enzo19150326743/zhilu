@@ -595,6 +595,43 @@ class LibraryListResponse(BaseModel):
     items: list[LibraryItem]
 
 
+class LibrarySearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=120)
+    scope: Literal["all", "transcript", "notes", "metadata"] = "all"
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=8, ge=1, le=20)
+
+    @field_validator("query")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("请输入关键词。")
+        return value.strip()
+
+
+class LibraryMatch(BaseModel):
+    kind: Literal["title", "author", "transcript", "shownotes", "note"]
+    index: int
+    before: str
+    match: str
+    after: str
+    start: float | None = None
+    end: float | None = None
+    note_id: str | None = None
+
+
+class LibrarySearchItem(BaseModel):
+    item: LibraryItem
+    matches: list[LibraryMatch]
+    match_count: int
+
+
+class LibrarySearchResponse(BaseModel):
+    success: bool = True
+    items: list[LibrarySearchItem]
+    has_more: bool
+
+
 class LibraryStatsResponse(BaseModel):
     """本地内容库统计响应。"""
 

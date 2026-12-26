@@ -6,10 +6,13 @@ import {
   RefreshCw,
   Trash2
 } from "lucide-react";
+import { LibrarySearch } from "./LibrarySearch";
+import type { LibrarySearchState } from "@/hooks/use-library-search";
 import { IconActionButton } from "./IconActionButton";
 import type {
   LibraryFilter,
   LibraryItem,
+  LibraryMatch,
   LibraryStatsResponse
 } from "@/lib/types";
 import {
@@ -40,7 +43,8 @@ interface RecentLibraryProps {
   onCopySourceUrl: (item: LibraryItem) => void;
   onDeleteItem: (item: LibraryItem) => void;
   onLoadMore: () => void;
-  onOpenItem: (item: LibraryItem) => void;
+  search: LibrarySearchState;
+  onOpenItem: (item: LibraryItem, hit?: LibraryMatch) => void;
   onRefresh: () => void;
 }
 
@@ -92,6 +96,7 @@ export function RecentLibrary({
   onDeleteItem,
   onLoadMore,
   onOpenItem,
+  search,
   onRefresh
 }: RecentLibraryProps) {
   const visibleItems = items;
@@ -128,17 +133,17 @@ export function RecentLibrary({
     <section className="mx-auto max-w-[90rem] bg-[var(--paper)] px-4 pb-20 pt-8 sm:px-6 lg:px-10">
       <div className="mb-4 flex items-end justify-between gap-4">
         <h2 className="font-editorial text-[28px] font-bold leading-tight text-[var(--ink)]">
-          最近档案
+          {search.search ? "搜索档案" : "最近档案"}
         </h2>
         <div className="flex items-center gap-2">
           <IconActionButton
-            disabled={!canUseCollectionActions}
+            disabled={!canUseCollectionActions || search.loading || Boolean(loadingVideoId)}
             icon={RefreshCw}
-            isSpinning={isRefreshing}
-            label="刷新最近档案"
-            onClick={onRefresh}
+            isSpinning={isRefreshing || search.loading}
+            label={search.search ? "刷新搜索结果" : "刷新最近档案"}
+            onClick={search.search ? search.retry : onRefresh}
           />
-          {totalItems > 0 ? (
+          {totalItems > 0 && !search.search ? (
             <IconActionButton
               disabled={!canUseCollectionActions || isRefreshing}
               icon={Trash2}
@@ -150,7 +155,13 @@ export function RecentLibrary({
         </div>
       </div>
 
-      {!isLoading ? (
+      <LibrarySearch
+        state={search}
+        disabled={!canUseCollectionActions || Boolean(loadingVideoId)}
+        loadingVideoId={loadingVideoId}
+        onOpen={onOpenItem}
+      />
+      {!search.search && !isLoading ? (
         <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
           {filterOptions.map((filterOption) => {
             const isActive = filter === filterOption.key;
@@ -174,7 +185,7 @@ export function RecentLibrary({
         </div>
       ) : null}
 
-      {isLoading ? (
+      {search.search ? null : isLoading ? (
         <div aria-label="正在加载最近档案" aria-live="polite" role="status">
           <span className="sr-only">正在加载最近档案</span>
           <div className="grid grid-cols-[minmax(0,1fr)_84px] items-center gap-4 border-y-2 border-[var(--line-ink)] py-2.5 sm:grid-cols-[minmax(0,1fr)_104px_92px_86px_84px]">
@@ -203,7 +214,7 @@ export function RecentLibrary({
           </div>
           <div className="border-t-2 border-[var(--line-ink)]" aria-hidden="true" />
         </div>
-      ) : items.length === 0 ? (
+      ) : totalItems === 0 ? (
         <div className="border-2 border-dashed border-[var(--line-strong)] px-4 py-8 text-center text-sm text-[var(--muted)]">
           暂无本地档案。解析公开媒体链接后，可以从这里继续阅读。
         </div>
@@ -303,7 +314,7 @@ export function RecentLibrary({
         </div>
       )}
 
-      {items.length > 0 && canLoadMore ? (
+      {!search.search && items.length > 0 && canLoadMore ? (
         <div className="mt-5 flex justify-center">
           <button
             className="ink-block inline-flex min-h-10 items-center gap-2 bg-[var(--paper-raised)] px-4 text-sm font-medium text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"

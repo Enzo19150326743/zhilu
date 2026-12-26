@@ -84,6 +84,7 @@ AiTabs 顶部点击“导出知识稿”
 → obsidian_export_service 读取本地库 ParseResponse
 → 只读取 note_draft.highlights 用户确认内容，不导出 summary.highlights AI 候选
 → 生成通用模板：版本化 YAML + 一句话结论 + 观点与论据 + 可选方法 + 可选 AI 启发 + 我的整理
+→ 手动框选在起止有效时保留原片段时间，同文不同时间分别输出
 → 不导出模型猜测的发布时间或不可靠时间点
 → 不在主 Markdown 附完整 ASR 逐字稿
 → 未启用 vault 写入时返回 markdown 给前端下载 .md

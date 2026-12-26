@@ -254,6 +254,25 @@ export interface LibraryListResponse {
   items: LibraryItem[];
 }
 
+export type LibrarySearchScope = "all" | "transcript" | "notes" | "metadata";
+
+export interface LibraryMatch {
+  kind: "title" | "author" | "transcript" | "shownotes" | "note";
+  index: number;
+  before: string;
+  match: string;
+  after: string;
+  start: number | null;
+  end: number | null;
+  note_id: string | null;
+}
+
+export interface LibrarySearchResponse {
+  success: true;
+  items: Array<{ item: LibraryItem; matches: LibraryMatch[]; match_count: number }>;
+  has_more: boolean;
+}
+
 export interface LibraryStatsResponse {
   success: true;
   total_items: number;

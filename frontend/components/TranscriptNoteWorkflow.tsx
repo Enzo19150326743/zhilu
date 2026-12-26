@@ -15,9 +15,14 @@ import {
   normalizeCandidateHighlight,
   type DraftEditStatus
 } from "@/lib/transcript-workbench";
-import type { SummaryHighlight } from "@/lib/types";
+import { LocatedText } from "./LocatedText";
+import { manualExcerptRange } from "@/lib/excerpt-time";
+import type { LibraryMatch, SummaryHighlight } from "@/lib/types";
 
 interface TranscriptNoteWorkflowProps {
+  searchHit?: LibraryMatch;
+  sourcePositions: ReadonlyMap<string, number>;
+  onLocate: (index: number) => void;
   candidateHighlights: SummaryHighlight[];
   draftEditStatuses: Record<string, DraftEditStatus>;
   draftEditValues: Record<string, string>;
@@ -44,6 +49,9 @@ function resizeDraftTextarea(element: HTMLTextAreaElement | null) {
 }
 
 export function TranscriptNoteWorkflow({
+  searchHit,
+  sourcePositions,
+  onLocate,
   candidateHighlights,
   draftEditStatuses,
   draftEditValues,
@@ -111,6 +119,8 @@ export function TranscriptNoteWorkflow({
           {draftHighlights.length > 0 ? (
             <div className="grid gap-2">
               {draftHighlights.map((highlight) => {
+                const range = manualExcerptRange(highlight);
+                const position = sourcePositions.get(highlight.id);
                 const isEditing = editingHighlightId === highlight.id;
                 const editStatus = draftEditStatuses[highlight.id];
                 const visibleText = draftEditValues[highlight.id] ?? highlight.text;
@@ -163,6 +173,17 @@ export function TranscriptNoteWorkflow({
                       </div>
                     </div>
 
+                    {range && (position == null ? (
+                      <p className="mono mb-1 text-xs text-[var(--muted-strong)]">原片段 {range}</p>
+                    ) : (
+                      <button
+                        type="button"
+                        className="mono mb-1 inline-flex min-h-8 items-center gap-2 text-xs text-[var(--accent-deep)] underline decoration-dotted underline-offset-4 hover:decoration-solid"
+                        onClick={() => onLocate(position)}
+                      >
+                        原片段 {range}<span aria-hidden="true">↗</span>
+                      </button>
+                    ))}
                     {isEditing ? (
                       <textarea
                         aria-label="编辑摘录文字"
@@ -185,7 +206,7 @@ export function TranscriptNoteWorkflow({
                       />
                     ) : (
                       <p className="font-editorial text-sm leading-6 text-[var(--ink-soft)]">
-                        {visibleText}
+                        <LocatedText text={visibleText} hit={searchHit?.note_id === highlight.id ? searchHit : undefined} />
                       </p>
                     )}
                   </div>
