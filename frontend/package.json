@@ -1,7 +1,8 @@
 {
   "name": "ai-video-insight-frontend",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "test:helpers": "tsx --test lib/*.test.ts",
@@ -10,16 +11,22 @@
     "start": "next start"
   },
   "dependencies": {
+    "@markmap/core": "1.2.0",
+    "@markmap/parse": "1.2.0",
+    "@markmap/view": "1.2.0",
+    "d3-selection": "3.0.1",
     "lucide-react": "^0.475.0",
-    "markmap-lib": "^0.18.12",
-    "markmap-view": "^0.18.12",
     "next": "^15.1.7",
     "playwright": "^1.62.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "unist-util-visit": "5.2.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
+    "@types/d3-selection": "^3.0.0",
+    "@types/d3-zoom": "^3.0.0",
+    "@types/mdast": "4.0.4",
     "@types/node": "^22.10.10",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",

@@ -19,7 +19,7 @@ def read_int_env(name: str, default_value: int) -> int:
         return default_value
 
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
 PARSE_RATE_LIMIT_PER_HOUR = read_int_env("PARSE_RATE_LIMIT_PER_HOUR", 50)
 SUMMARY_RATE_LIMIT_PER_HOUR = read_int_env("SUMMARY_RATE_LIMIT_PER_HOUR", 50)

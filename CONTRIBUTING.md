@@ -47,6 +47,7 @@ cd backend
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 
 cd ..\frontend
+npm audit --audit-level=low
 npm run test:helpers
 npm run build
 

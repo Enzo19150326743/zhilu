@@ -72,7 +72,7 @@ QaTab
 → 生成 summary、mindmap_markdown、mindmap_meta
 → library_service 写回 payload_json
 → 前端只更新当前同 source_url 的工作台
-→ MindmapTab 动态加载 markmap-lib / markmap-view
+→ MindmapTab 动态加载 frontend/lib/mindmap.ts，使用 @markmap/parse 解析并由 @markmap/view 渲染
 → 渲染 SVG 树状导图；不向用户展示底层 Markdown 原文
 → TranscribeTaskToasts 同时提示解析、总结和 AI 转写稿任务结果
 ```
@@ -169,8 +169,9 @@ POST /api/parse 返回的 placeholder summary / mindmap 只作为兼容数据
 - AI 转写稿写回后，旧总结和旧导图必须失效；前端随后自动基于新的 `asr_transcript` 文本来源生成总结和导图，QA 也应基于新的逐字稿提问，避免 shownotes / 平台字幕 / AI 转写稿混用。
 - `mindmap_meta` 是可选字段，旧历史记录没有该字段时前端必须兼容。
 - 导图第一版只做树状图，不做 React Flow 可编辑画布、圆圈图、鱼骨图或多布局切换。
-- `MindmapTab` 初次渲染后可以手动 `fit()`，但 markmap 配置必须保持 `autoFit: false`；用户展开 / 折叠节点时应保留当前缩放比例和视角位置，不要自动回缩到全图预览；页面不展示 Markdown 原文代码块。
-- markmap 细节问题后置到 V1 跑通后再统一优化，不作为当前主线阻断。
+- Markmap 1.x 的根节点深度为 0。`foldLevel: 2` 首次显示前三层，保留更深的分支供用户展开。初次渲染、画布尺寸变化和手动重置才调用 `fit()`，展开或折叠时保持缩放和当前分支的位置。
+- 分支文字与圆点均可切换折叠状态。键盘用户可用 Tab 聚焦分支，按 Enter 或空格切换。Mac 触控板双指平移、捏合缩放，其他平台可用鼠标拖拽和滚轮。
+- 旧稿里的外部图片在导图中以图注代替，打开导图时不访问图片服务器。解析和渲染只操作内存中的树，不回写原文、知识稿或数据库。
 - 本机环境中 `urllib/httpx` 对部分 HTTPS 站点会出现 TLS EOF；DeepSeek、小宇宙网页读取和封面代理统一使用 `http.client + Connection: close` 的公共抓取策略。
 - 长文本总结默认允许 DeepSeek 180 秒响应；前端总结请求等待 240 秒，避免模型仍在生成时被本地短超时打断。
 - 真实解析未生成总结时，不要把后端兼容占位 summary / mindmap 当成用户内容展示；示例数据和已生成总结例外。

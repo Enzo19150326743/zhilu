@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -20,8 +21,16 @@ def _read_env_example() -> dict[str, str]:
 
 
 class PublicReleaseConfigTests(unittest.TestCase):
-    def test_public_version_matches_first_open_source_release(self) -> None:
-        self.assertEqual(APP_VERSION, "0.1.0")
+    def test_public_version_matches_frontend_and_release_baseline(self) -> None:
+        self.assertRegex(APP_VERSION, r"^0\.1\.\d+$")
+        for relative, key in (
+            ("frontend/package.json", "version"),
+            ("frontend/package-lock.json", "version"),
+            (".github/ci/project.json", "baseline"),
+        ):
+            with self.subTest(manifest=relative):
+                manifest = json.loads((PROJECT_ROOT / relative).read_text(encoding="utf-8"))
+                self.assertEqual(APP_VERSION, manifest[key])
 
     def test_env_example_keeps_secrets_empty_and_cookie_options_disabled(self) -> None:
         entries = _read_env_example()

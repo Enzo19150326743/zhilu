@@ -1,6 +1,6 @@
 {
   "title": "知录",
-  "baseline": "0.1.0",
+  "baseline": "0.1.1",
   "files": {
     "zhilu-{version}-windows.zip": "Windows 10/11 启动包，包含预构建前端和 Python 后端。"
   },

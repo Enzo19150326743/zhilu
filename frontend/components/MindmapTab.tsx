@@ -28,10 +28,7 @@ interface MindmapTabProps {
 
 type RenderState = "idle" | "loading" | "ready" | "error";
 
-interface MarkmapInstance {
-  destroy: () => void;
-  fit: () => Promise<void>;
-}
+type MarkmapInstance = ReturnType<typeof import("@/lib/mindmap").mountMindmap>;
 
 export function MindmapTab({
   canTranscribe,
@@ -49,73 +46,38 @@ export function MindmapTab({
   const [renderState, setRenderState] = useState<RenderState>("idle");
   const [renderError, setRenderError] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
-  const normalizedMarkdown = mindmapMarkdown?.trim() ?? "";
+  const normalizedMarkdown = summaryDisplayState === "empty" ? "" : mindmapMarkdown?.trim() ?? "";
   const isShownotes = mindmapMeta?.text_source_type === "shownotes";
   const needsTranscription = !hasTranscript || textSourceType === "shownotes";
 
   useEffect(() => {
     if (!normalizedMarkdown || !svgRef.current) {
       setRenderState("idle");
+      setIsExpanded(false);
       return;
     }
 
-    let isCancelled = false;
-    let markmap: MarkmapInstance | null = null;
+    const svg = svgRef.current;
+    let cancelled = false;
+    let view: MarkmapInstance | undefined;
+    setRenderState("loading");
+    setRenderError(null);
 
-    async function renderMindmap() {
-      setRenderState("loading");
-      setRenderError(null);
-
-      try {
-        const [{ Transformer }, { Markmap }] = await Promise.all([
-          import("markmap-lib"),
-          import("markmap-view")
-        ]);
-        if (isCancelled || !svgRef.current) {
-          return;
-        }
-
-        const transformer = new Transformer();
-        const { root } = transformer.transform(normalizedMarkdown);
-        svgRef.current.replaceChildren();
-        markmap = Markmap.create(
-          svgRef.current,
-          {
-            // NOTE: 只在初次渲染后手动 fit，节点展开时保留用户当前视角。
-            autoFit: false,
-            duration: 220,
-            fitRatio: 0.96,
-            initialExpandLevel: 3,
-            maxInitialScale: 1.5,
-            maxWidth: 320,
-            paddingX: 14,
-            spacingHorizontal: 84,
-            spacingVertical: 10
-          },
-          root
-        ) as MarkmapInstance;
-        markmapRef.current = markmap;
-        await markmap.fit();
-
-        if (!isCancelled) {
-          setRenderState("ready");
-        }
-      } catch {
-        if (!isCancelled) {
-          setRenderState("error");
-          setRenderError("导图暂时显示失败，请稍后再试。");
-        }
-      }
-    }
-
-    void renderMindmap();
+    void import("@/lib/mindmap").then(({ mountMindmap }) => {
+      if (cancelled) return;
+      view = mountMindmap(svg, normalizedMarkdown);
+      markmapRef.current = view;
+      setRenderState("ready");
+    }).catch(() => {
+      if (cancelled) return;
+      setRenderState("error");
+      setRenderError("导图暂时显示失败，请稍后再试。");
+    });
 
     return () => {
-      isCancelled = true;
-      markmap?.destroy();
-      if (markmapRef.current === markmap) {
-        markmapRef.current = null;
-      }
+      cancelled = true;
+      view?.destroy();
+      markmapRef.current = null;
     };
   }, [normalizedMarkdown]);
 
@@ -126,25 +88,21 @@ export function MindmapTab({
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const fitTimer = window.setTimeout(() => {
-      void markmapRef.current?.fit();
-    }, 120);
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !markmapRef.current?.hasOpenNote()) {
         setIsExpanded(false);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      window.clearTimeout(fitTimer);
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isExpanded]);
 
   const handleReset = () => {
-    void markmapRef.current?.fit();
+    markmapRef.current?.fit();
   };
 
   if (summaryDisplayState === "empty") {
@@ -211,7 +169,9 @@ export function MindmapTab({
         ) : null}
       </section>
 
-      <section className="relative overflow-hidden rounded-[2px] border border-[var(--line-strong)] bg-[#fbfbf8]">
+      <section className={`relative overflow-hidden rounded-[2px] border border-[var(--line-strong)] bg-[#fbfbf8] ${
+        isExpanded ? "h-[calc(100vh-9.5rem)]" : "h-[520px]"
+      }`}>
         <div className="absolute right-3 top-3 z-10 flex items-center gap-2 bg-[var(--paper-raised)]/95 p-1 backdrop-blur">
           <IconActionButton
             disabled={renderState !== "ready"}
@@ -231,14 +191,16 @@ export function MindmapTab({
 
         <svg
           aria-label="智能树状导图"
-          className={isExpanded ? "h-[calc(100vh-9.5rem)] w-full" : "h-[520px] w-full"}
+          className="h-full w-full [&_[aria-expanded]]:cursor-pointer [&_[aria-expanded]:focus-visible]:outline-2 [&_[aria-expanded]:focus-visible]:outline-[var(--ink)]"
           ref={svgRef}
         />
 
         {renderState === "ready" ? (
           <div className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-[2px] bg-[var(--paper-raised)]/90 px-2.5 py-1.5 text-[11px] text-[var(--muted)] shadow-sm backdrop-blur">
             <Move className="h-3.5 w-3.5" aria-hidden="true" />
-            拖拽平移，滚轮缩放，点击节点展开或收起
+            {navigator.userAgent.includes("Macintosh")
+              ? "双指平移，捏合缩放，点击分支展开或收起"
+              : "拖拽平移，滚轮缩放，点击分支展开或收起"}
           </div>
         ) : null}
 

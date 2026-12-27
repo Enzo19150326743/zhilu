@@ -132,12 +132,13 @@ test("导图工具提示只在悬停时向下展开", async ({ page }) => {
   ).toBeVisible();
 
   await page.getByText("第一分支", { exact: true }).click();
-  const highlightRect = page.locator("g.markmap-highlight rect");
-  await expect(highlightRect).toHaveCount(0);
+  await expect(mindmapPanel.getByText("关键结论", { exact: true })).toBeHidden();
+  await mindmapPanel.getByRole("button", { name: "展开 第一分支" }).click();
+  await expect(mindmapPanel.getByText("关键结论", { exact: true })).toBeVisible();
   await expect(
-    mindmapPanel.getByText("拖拽平移，滚轮缩放，点击节点展开或收起", {
-      exact: true
-    })
+    mindmapPanel.getByText(await page.evaluate(() => navigator.userAgent.includes("Macintosh"))
+      ? "双指平移，捏合缩放，点击分支展开或收起"
+      : "拖拽平移，滚轮缩放，点击分支展开或收起", { exact: true })
   ).toBeVisible();
   expect(browserErrors).toEqual([]);
 });

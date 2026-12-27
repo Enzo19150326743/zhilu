@@ -110,7 +110,8 @@ rg "关键词" backend `
 - `frontend/components/AiTabs.tsx`：总结、导图、问答、原文 Tab 容器；持有共享的“我的整理”状态和稳定导出入口。
 - `frontend/components/SummaryTab.tsx`：结构化总结、观点原文依据预览／固定面板和就地追问入口。
 - `frontend/components/SafeMarkdown.tsx`：结构化分析使用的安全轻量 Markdown 渲染。
-- `frontend/components/MindmapTab.tsx`：markmap 树状导图展示。
+- `frontend/components/MindmapTab.tsx` 负责导图加载状态、全屏、重置和清理。
+- `frontend/lib/mindmap.ts` 负责 Markdown 解析、兼容旧稿、Markmap 渲染和交互。解析测试见 `frontend/lib/mindmap.test.ts`，浏览器回归见 `frontend/e2e/mindmap.spec.ts`。
 - `frontend/components/QaTab.tsx`：内容问答。
 - `frontend/components/TranscriptTab.tsx`：内容文本、平台字幕、Shownotes、AI 转写稿和“我的整理”。
 - `frontend/components/TranscriptNoteWorkflow.tsx`：我的整理、AI 候选、编辑与保存状态展示。
