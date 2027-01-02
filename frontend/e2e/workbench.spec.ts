@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import {
   summarizedItem,
   summarizedDetail,
@@ -6,6 +7,61 @@ import {
   installApiMocks,
   watchBrowserErrors,
 } from "./support";
+
+test("四个视图都能导出全文和知识稿，原文搜索不截断 TXT", async ({ page }) => {
+  const errors = watchBrowserErrors(page);
+  await installApiMocks(page);
+  const fullText = "第一段，只匹配这一段。\n第二段，也应完整导出。";
+  await page.route(`**/api/library/${summarizedItem.video_id}`, (route) => json(route, {
+    ...summarizedDetail,
+    transcript: {
+      ...summarizedDetail.transcript,
+      plain_text: fullText,
+      segments: fullText.split("\n").map((text, start) => ({ start, text }))
+    }
+  }));
+  await page.goto("/");
+  await page.getByRole("button", { name: summarizedItem.title, exact: true }).click();
+  const toolbar = page.getByRole("group", { name: "导出内容" });
+  const text = toolbar.getByRole("button", { name: /导出转写全文.*\.txt/ });
+  const note = toolbar.getByRole("button", { name: "导出知识稿" });
+  for (const name of ["总结", "思维导图", "内容问答", "内容文本"]) {
+    await page.getByRole("tab", { name, exact: true }).click();
+    await expect(text).toBeEnabled();
+    await expect(note).toBeEnabled();
+    await expect(page.getByRole("button", { name: /复制全文|复制转写全文|导出全文/ })).toHaveCount(0);
+  }
+  await page.getByRole("searchbox", { name: "搜索并定位原文" }).fill("第一段");
+  await expect(page.getByText("第二段，也应完整导出。")).toHaveCount(0);
+  const downloading = page.waitForEvent("download");
+  await text.click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/-ai-transcript\.txt$/);
+  expect(await readFile(await download.path(), "utf8")).toBe(fullText);
+  await expect(toolbar.getByText("已发起下载")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("公开笔记、精选摘录和平台字幕使用各自的 TXT 导出名称", async ({ page }) => {
+  const errors = watchBrowserErrors(page);
+  await installApiMocks(page);
+  for (const [source, label] of [
+    ["shownotes", "导出公开笔记"],
+    ["curated_excerpt", "导出精选摘录"],
+    ["subtitle", "导出字幕全文"]
+  ]) {
+    await page.route(`**/api/library/${summarizedItem.video_id}`, (route) => json(route, {
+      ...summarizedDetail,
+      video: { ...summarizedDetail.video, text_source_type: source }
+    }), { times: 1 });
+    await page.goto("/");
+    await page.getByRole("button", { name: summarizedItem.title, exact: true }).click();
+    await page.getByRole("tab", { name: "内容文本" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(label) })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /复制公开笔记|复制全文|导出转写全文/ })).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
 
 test("快速体验保留接口返回的推荐摘要与导图，不误报未生成总结", async ({ page }) => {
   const browserErrors = watchBrowserErrors(page);
@@ -279,6 +335,14 @@ test("窄屏首页不溢出且工作台四个内容标签都可直接操作", as
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await expect(page.getByRole("button", { name: "导出知识稿", exact: true })).toBeInViewport();
+    const actions = page.getByRole("group", { name: "导出内容" }).getByRole("button");
+    await expect(actions).toHaveCount(2);
+    const boxes = await actions.evaluateAll((buttons) => buttons.map((b) => {
+      const box = b.getBoundingClientRect();
+      return { top: box.top, width: box.width, fits: b.scrollWidth <= b.clientWidth + 1 };
+    }));
+    expect(boxes[0]).toEqual(boxes[1]);
+    expect(boxes[0].fits).toBe(true);
   }
   expect(browserErrors).toEqual([]);
 });

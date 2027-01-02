@@ -447,7 +447,7 @@ export interface ProcessingTaskItem {
   input_index: number;
   source_url: string;
   status: "queued" | "running" | "waiting_retry" | "succeeded" | "failed" | "cancelled" | string;
-  stage: "parse" | "download" | "recognize" | "correct" | "summarize" | "done" | string;
+  stage: "parse" | "download" | "waiting_recognition" | "recognize" | "correct" | "summarize" | "done" | string;
   title?: string | null;
   author?: string | null;
   platform?: string | null;

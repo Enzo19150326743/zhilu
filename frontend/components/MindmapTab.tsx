@@ -1,5 +1,6 @@
 "use client";
 
+import type { TranscriptionStatus } from "@/lib/task-display";
 import {
   AlertCircle,
   GitFork,
@@ -17,7 +18,7 @@ import type { MindmapMeta, SummaryDisplayState } from "@/lib/types";
 interface MindmapTabProps {
   canTranscribe: boolean;
   hasTranscript: boolean;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   mindmapMarkdown: string | null;
   mindmapMeta?: MindmapMeta | null;
   summaryDisplayState: SummaryDisplayState;
@@ -36,7 +37,7 @@ interface MarkmapInstance {
 export function MindmapTab({
   canTranscribe,
   hasTranscript,
-  isTranscribing,
+  transcriptionStatus,
   mindmapMarkdown,
   mindmapMeta,
   summaryDisplayState,
@@ -154,7 +155,7 @@ export function MindmapTab({
           <TranscribeRequiredState
             canTranscribe={canTranscribe}
             description="需要先生成转写稿，完成后会继续整理总结和结构导图。"
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             title="未生成导图"
             onTranscribe={onTranscribe}
           />

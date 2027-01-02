@@ -1,3 +1,4 @@
+import type { TranscriptionStatus } from "@/lib/task-display";
 import { Eye, FileAudio, FileText, Loader2, MessageSquareText, X } from "lucide-react";
 import { useState } from "react";
 import { SafeMarkdown } from "./SafeMarkdown";
@@ -15,7 +16,7 @@ interface SummaryTabProps {
   canTranscribe: boolean;
   hasTranscript: boolean;
   isSummarizing: boolean;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   mediaType?: string | null;
   summary: VideoSummary | null;
   summaryDisplayState: SummaryDisplayState;
@@ -138,7 +139,7 @@ export function SummaryTab({
   canTranscribe,
   hasTranscript,
   isSummarizing,
-  isTranscribing,
+  transcriptionStatus,
   mediaType,
   summary,
   summaryDisplayState,
@@ -167,7 +168,7 @@ export function SummaryTab({
                 ? "当前只有节目页 shownotes，需要先生成完整转写稿，再整理总结。"
                 : "需要先生成转写稿，再整理总结。"
             }
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             title={isPodcast && isShownotes ? "未生成对话稿总结" : "未生成总结"}
             onTranscribe={onTranscribe}
           />
@@ -272,16 +273,16 @@ export function SummaryTab({
             {canTranscribe ? (
               <button
                 className="ink-block mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-[2px] bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--paper-raised)] disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={isTranscribing}
+                disabled={!!transcriptionStatus}
                 type="button"
                 onClick={onTranscribe}
               >
-                {isTranscribing ? (
+                {transcriptionStatus ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : (
                   <FileAudio className="h-4 w-4" aria-hidden="true" />
                 )}
-                {isTranscribing ? "生成中" : "生成转写稿"}
+                {transcriptionStatus ? "生成中" : "生成转写稿"}
               </button>
             ) : null}
           </div>
@@ -302,16 +303,16 @@ export function SummaryTab({
           {canTranscribe ? (
             <button
               className="ink-block mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-[2px] bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--paper-raised)] disabled:cursor-not-allowed disabled:opacity-60"
-              disabled={isTranscribing}
+              disabled={!!transcriptionStatus}
               type="button"
               onClick={onTranscribe}
             >
-              {isTranscribing ? (
+              {transcriptionStatus ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
                 <FileAudio className="h-4 w-4" aria-hidden="true" />
               )}
-              {isTranscribing ? "生成中" : "生成转写稿"}
+              {transcriptionStatus ? "生成中" : "生成转写稿"}
             </button>
           ) : null}
         </div>

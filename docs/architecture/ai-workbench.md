@@ -103,7 +103,7 @@ TranscriptTab / SummaryTab / QaTab 点击生成 AI 转写稿
 → library_service 写回 payload_json，并设置 video.text_source_type = "asr_transcript"
 → library_service 同步重置旧 summary、mindmap_markdown、mindmap_meta 和 summary_status
 → 前端只更新当前同 source_url 的工作台，并重置当前总结 / 导图占位
-→ TranscriptTab 统一展示当前有效稿，支持搜索、复制和文本导出；原始识别稿继续保存在后端字段中，页面不提供稿件切换或模型对照；最终稿有 speaker 时显示轻量标签
+→ TranscriptTab 统一展示当前有效稿，支持原文搜索和框选摘录；原始识别稿继续保存在后端字段中，页面不提供稿件切换或模型对照；最终稿有 speaker 时显示轻量标签
 → page.tsx 自动继续创建 summaryTasks，基于新逐字稿生成总结和导图
 → TranscribeTaskToasts 提示转写和总结任务结果
 ```
@@ -117,7 +117,7 @@ POST /api/parse
 → transcript_service 对 B 站优先读取平台公开字幕接口，失败后回落 yt-dlp VTT/SRT
 → 普通视频平台字幕写入 video.text_source_type = "subtitle"
 → TranscriptTab 按 subtitle / shownotes / asr_transcript 展示来源标签
-→ 用户点击“导出全文”时，前端本地生成 .txt 文件，不调用后端
+→ AiTabs 在四个标签页顶部并排提供 TXT 和 Markdown 知识稿导出。TXT 按当前来源标注转写全文、字幕全文、公开笔记或精选摘录，直接使用当前有效稿 plain_text，不受原文搜索影响。
 ```
 
 后台解析任务：
@@ -126,7 +126,7 @@ POST /api/parse
 UrlInput / LandingHero 点击提炼内容
 → useTaskWorkspace 提交 POST /api/task-batches，创建服务端持久任务
 → 接口接受后即可继续输入下一条链接，后台执行解析、按需转写和总结
-→ 轮询更新任务统计和最近档案，只有当前正在查看同一内容时才刷新详情
+→ 轮询更新输入框下方的任务进度、全局任务统计和最近档案，只有当前正在查看同一内容时才刷新详情
 → 用户切换文章、标签页或继续输入时，后台结果不改变这些状态
 ```
 
@@ -164,7 +164,7 @@ POST /api/parse 返回的 placeholder summary / mindmap 只作为兼容数据
 - 解析、总结和转写任务提示都允许在运行中关闭；关闭仅隐藏前端通知，不应取消后台请求、移除任务状态或阻断完成后的历史写回。
 - B 站 URL 可能携带 `spm_id_from` 等 query；进入解析前先清理跟踪参数，保留 `p` / `t` 等播放定位参数；本地库精确 URL 未命中时可按 BVID 兜底读取和写回历史，但仍使用数据库实际命中的 `source_url` 更新。
 - B 站 yt-dlp 元数据解析必须带浏览器请求头；Cookie 文件只作为显式本地调试兜底，不作为面向用户的默认路径。
-- 小宇宙 shownotes 只用于内容文本页阅读和复制导出，不允许直接进入总结、导图或问答链路；`/api/summarize` 和 `/api/qa` 收到 `text_source_type=shownotes` 时返回 `FULL_TRANSCRIPT_REQUIRED`。
+- 小宇宙 shownotes 只用于阅读和导出公开笔记，不允许直接进入总结、导图或问答链路；`/api/summarize` 和 `/api/qa` 收到 `text_source_type=shownotes` 时返回 `FULL_TRANSCRIPT_REQUIRED`。
 - 小宇宙转写必须保留原始小宇宙 `source_url` 写回历史；音频直链只作为 ASR 输入，不应成为新的历史主键。
 - AI 转写稿写回后，旧总结和旧导图必须失效；前端随后自动基于新的 `asr_transcript` 文本来源生成总结和导图，QA 也应基于新的逐字稿提问，避免 shownotes / 平台字幕 / AI 转写稿混用。
 - `mindmap_meta` 是可选字段，旧历史记录没有该字段时前端必须兼容。

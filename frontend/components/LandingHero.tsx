@@ -3,12 +3,14 @@ import { getDisplayThumbnailUrl } from "@/lib/media-image";
 import type { DemoItem } from "@/lib/types";
 
 import { MediaUrlForm } from "./MediaUrlForm";
+import { TaskFeedback, type TaskFeedbackProps } from "./TaskFeedback";
 import styles from "./LandingHero.module.css";
 
 interface LandingHeroProps {
   demos: DemoItem[];
   errorMessage: string | null;
   isSubmitting: boolean;
+  feedback: TaskFeedbackProps;
   loadingDemoId: string | null;
   url: string;
   onAnalyze: () => void;
@@ -99,6 +101,7 @@ function RecommendationDeck({
 export function LandingHero({
   demos,
   errorMessage,
+  feedback,
   isSubmitting,
   loadingDemoId,
   url,
@@ -135,6 +138,8 @@ export function LandingHero({
             >
               处理设置或批量添加
             </button>
+
+            <TaskFeedback {...feedback} />
 
             {errorMessage ? (
               <div className="shadow-hard-sm mt-4 border-2 border-[var(--line-ink)] bg-[var(--accent-soft)] px-4 py-3 text-sm leading-6 text-[var(--ink)]">

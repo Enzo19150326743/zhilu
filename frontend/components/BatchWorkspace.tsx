@@ -2,7 +2,8 @@
 
 import { ArrowLeft, Plus, RotateCcw, Square, ExternalLink } from "lucide-react";
 import { useState } from "react";
-import type { ProcessingTaskItem, TaskBatchResponse, TaskBatchSummary } from "@/lib/types";
+import { taskLabel, visibleUrl } from "@/lib/task-display";
+import type { TaskBatchResponse, TaskBatchSummary } from "@/lib/types";
 
 interface BatchWorkspaceProps {
   batch: TaskBatchResponse;
@@ -15,33 +16,6 @@ interface BatchWorkspaceProps {
   onOpenBatch: (batchId: string) => void;
   onOpenResult: (videoId: string, recordKey?: string | null) => void;
   onRetry: (taskId: string) => void;
-}
-
-const STAGE_LABELS: Record<string, string> = {
-  parse: "解析中",
-  download: "下载转写素材",
-  recognize: "转写中",
-  correct: "校对中",
-  summarize: "总结中",
-  done: "已结束"
-};
-
-function taskLabel(item: ProcessingTaskItem): string {
-  if (item.cancelled || item.status === "cancelled") return "已取消";
-  if (item.status === "failed") return "失败";
-  if (item.status === "succeeded") return item.warning ? "已完成（有提示）" : "已完成";
-  if (item.status === "waiting_retry") return "等待额度恢复";
-  if (item.status === "queued") return item.stage === "recognize" ? "等待转写" : "等待处理";
-  return STAGE_LABELS[item.stage] ?? "处理中";
-}
-
-function visibleUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.hostname}${parsed.pathname}`.slice(0, 72);
-  } catch {
-    return url.slice(0, 72);
-  }
 }
 
 export function BatchWorkspace({ batch, busyTaskIds, errorMessage, recentBatches, onAdd, onBack, onCancel, onOpenBatch, onOpenResult, onRetry }: BatchWorkspaceProps) {

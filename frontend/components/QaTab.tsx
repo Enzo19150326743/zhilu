@@ -1,5 +1,6 @@
 "use client";
 
+import type { TranscriptionStatus } from "@/lib/task-display";
 import {
   Gauge,
   Lightbulb,
@@ -21,7 +22,7 @@ interface QaTabProps {
   canTranscribe: boolean;
   contextualQuestion?: string | null;
   hasTranscript: boolean;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   mediaType?: string | null;
   sourceUrl?: string | null;
   summary: VideoSummary | null;
@@ -96,7 +97,7 @@ export function QaTab({
   canTranscribe,
   contextualQuestion,
   hasTranscript,
-  isTranscribing,
+  transcriptionStatus,
   mediaType,
   sourceUrl,
   summary,
@@ -196,7 +197,7 @@ export function QaTab({
               ? "当前只有 shownotes，需要先生成完整转写稿，再基于音频内容问答。"
               : "需要先生成转写稿，再继续进行内容问答。"
           }
-          isTranscribing={isTranscribing}
+          transcriptionStatus={transcriptionStatus}
           title="暂不能进行内容问答"
           onTranscribe={onTranscribe}
         />

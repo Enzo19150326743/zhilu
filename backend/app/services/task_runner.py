@@ -259,8 +259,11 @@ class TaskRunner:
                         audio_downloader_factory=factory,
                     )
                 checkpoint["audio_download_seconds"] = prepared.audio_download_seconds
-                self.store.update_running(task_id, token, stage="recognize", checkpoint_json=checkpoint)
+                if not self.store.update_running(task_id, token, stage="waiting_recognition", checkpoint_json=checkpoint):
+                    return
                 with measure("recognize_with_wait"), self.recognition_slot:
+                    if not self.store.update_running(task_id, token, stage="recognize"):
+                        return
                     recognized = recognize_transcription_media(prepared)
                 checkpoint["recognition"] = _serialize_recognized(recognized)
                 if not self.store.update_running(task_id, token, stage="correct", checkpoint_json=checkpoint):

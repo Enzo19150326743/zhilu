@@ -1,11 +1,9 @@
 "use client";
 
+import type { TranscriptionStatus } from "@/lib/task-display";
 import {
   BookOpenText,
-  Clipboard,
-  ClipboardCheck,
   FileAudio,
-  FileDown,
   Loader2,
   Plus,
   Search
@@ -13,46 +11,38 @@ import {
 import { useEffect, useState } from "react";
 import type { TranscriptNoteWorkflowState } from "@/hooks/use-transcript-note-workflow";
 import type { TranscriptPayload } from "@/lib/types";
-import { IconActionButton } from "./IconActionButton";
 import { TranscriptNoteWorkflow } from "./TranscriptNoteWorkflow";
 import { TranscribeRequiredState } from "./TranscribeRequiredState";
 import {
-  downloadTextFile,
   formatTimestamp,
   getTextSourceHint,
-  getTextSourceSlug,
-  getTranscriptSourceLabel,
-  sanitizeFilename
+  getTranscriptSourceLabel
 } from "@/lib/transcript-workbench";
 
 interface TranscriptTabProps {
   canTranscribe: boolean;
   hasTranscript: boolean;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   mediaType?: string | null;
   noteWorkflow: TranscriptNoteWorkflowState;
   sourceUrl?: string | null;
   textSourceType?: string | null;
   transcribeErrorMessage: string | null;
   transcript: TranscriptPayload | null;
-  videoTitle?: string | null;
   onTranscribe: () => void;
 }
 export function TranscriptTab({
   canTranscribe,
   hasTranscript,
-  isTranscribing,
+  transcriptionStatus,
   mediaType,
   noteWorkflow,
   sourceUrl,
   textSourceType,
   transcribeErrorMessage,
   transcript,
-  videoTitle,
   onTranscribe
 }: TranscriptTabProps) {
-  const [hasCopied, setHasCopied] = useState(false);
-  const [hasExported, setHasExported] = useState(false);
   const [transcriptQuery, setTranscriptQuery] = useState("");
   const {
     candidateHighlights,
@@ -82,64 +72,6 @@ export function TranscriptTab({
   useEffect(() => {
     setTranscriptQuery("");
   }, [sourceUrl, transcript]);
-
-  const handleCopy = async () => {
-    if (!activeTranscript) {
-      return;
-    }
-
-    // NOTE: 复制纯文本能让用户直接带走内容文本，不依赖后续下载功能。
-    await navigator.clipboard.writeText(activeTranscript.plain_text);
-    setHasCopied(true);
-    window.setTimeout(() => setHasCopied(false), 1600);
-  };
-
-  const handleExport = () => {
-    if (!activeTranscript) {
-      return;
-    }
-
-    const filenameBase = sanitizeFilename(videoTitle ?? "zhilu-content-text");
-    const sourceSlug = getTextSourceSlug(textSourceType);
-    downloadTextFile(
-      `${filenameBase}-${sourceSlug}.txt`,
-      activeTranscript.plain_text,
-      "text/plain;charset=utf-8"
-    );
-    setHasExported(true);
-    window.setTimeout(() => setHasExported(false), 1600);
-  };
-
-  const renderTopActions = (sourceKind: "shownotes" | "transcript") => {
-    return (
-      <>
-        <IconActionButton
-          icon={hasCopied ? ClipboardCheck : Clipboard}
-          label={
-            hasCopied
-              ? "全文已复制"
-              : sourceKind === "shownotes"
-                ? "复制公开笔记"
-                : "复制全文"
-          }
-          tone={hasCopied ? "accent" : "default"}
-          onClick={() => void handleCopy()}
-        />
-        <IconActionButton
-          icon={FileDown}
-          label={
-            hasExported
-              ? "全文已导出"
-              : sourceKind === "shownotes"
-                ? "导出公开笔记"
-                : "导出全文"
-          }
-          tone={hasExported ? "accent" : "default"}
-          onClick={handleExport}
-        />
-      </>
-    );
-  };
 
   const renderSelectionToolbar = () =>
     selectedExcerpt ? (
@@ -188,7 +120,7 @@ export function TranscriptTab({
         <TranscribeRequiredState
           canTranscribe={canTranscribe}
           description="未检测到平台字幕时，可以从公开媒体音频生成转写稿，再用于总结、摘录、导图和问答。"
-          isTranscribing={isTranscribing}
+          transcriptionStatus={transcriptionStatus}
           title="当前没有可用内容文本"
           onTranscribe={onTranscribe}
         />
@@ -236,24 +168,21 @@ export function TranscriptTab({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 lg:justify-end">
-              {isPodcast && canTranscribe ? (
-                <button
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[2px] bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--accent-deep)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-[var(--ink)]"
-                  disabled={isTranscribing}
-                  type="button"
-                  onClick={onTranscribe}
-                >
-                  {isTranscribing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <FileAudio className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isTranscribing ? "生成中" : "生成转写稿"}
-                </button>
-              ) : null}
-              {renderTopActions("shownotes")}
-            </div>
+            {isPodcast && canTranscribe ? (
+              <button
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[2px] bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--accent-deep)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-[var(--ink)]"
+                disabled={!!transcriptionStatus}
+                type="button"
+                onClick={onTranscribe}
+              >
+                {transcriptionStatus ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileAudio className="h-4 w-4" aria-hidden="true" />
+                )}
+                {transcriptionStatus ? "生成中" : "生成转写稿"}
+              </button>
+            ) : null}
           </div>
         </section>
 
@@ -298,23 +227,18 @@ export function TranscriptTab({
       {renderSelectionToolbar()}
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,0.48fr)] lg:items-start">
         <div className="min-w-0">
-          <div className="mb-3 flex items-end justify-between gap-4 select-none">
-            <div>
-              <h3 className="font-editorial text-xl font-bold leading-7 text-[var(--ink)]">
-                原文
-              </h3>
-              <p className="mt-1 text-[11px] leading-5 text-[var(--muted)]">
-                选中文本，加入我的整理。
+          <div className="mb-3 select-none">
+            <h3 className="font-editorial text-xl font-bold leading-7 text-[var(--ink)]">
+              原文
+            </h3>
+            <p className="mt-1 text-[11px] leading-5 text-[var(--muted)]">
+              选中文本，加入我的整理。
+            </p>
+            {sourceHint ? (
+              <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
+                {sourceHint}
               </p>
-              {sourceHint ? (
-                <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                  {sourceHint}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              {renderTopActions("transcript")}
-            </div>
+            ) : null}
           </div>
           <label className="relative mb-3 block select-none">
             <span className="sr-only">搜索并定位原文</span>
