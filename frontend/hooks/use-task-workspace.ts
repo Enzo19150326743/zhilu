@@ -14,7 +14,8 @@ export function useTaskWorkspace() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [activeBatch, setActiveBatch] = useState<TaskBatchResponse | null>(null);
-  const [activeSingleBatch, setActiveSingleBatch] = useState<TaskBatchResponse | null>(null);
+  // 最近提交的内容与任务页正在浏览的批次可以不同。
+  const [submittedBatch, setSubmittedBatch] = useState<TaskBatchResponse | null>(null);
   const [recentBatches, setRecentBatches] = useState<TaskBatchSummary[]>([]);
   const [activeTaskCount, setActiveTaskCount] = useState(0);
   const [activeVideoIds, setActiveVideoIds] = useState<string[]>([]);
@@ -27,6 +28,7 @@ export function useTaskWorkspace() {
   const navigation = useRef(0);
   const requestIdRef = useRef(createRequestId());
   const listRequestVersionRef = useRef(0);
+  const latestActiveId = useRef<string | undefined>(undefined);
 
   const readBatch = useCallback((id: string) => {
     const existing = inFlight.current.get(id);
@@ -44,6 +46,7 @@ export function useTaskWorkspace() {
     const request = apiClient.getTaskBatches().then((response) => {
       if (version !== listRequestVersionRef.current) return;
       const batches = response.batches ?? [];
+      latestActiveId.current = batches.find((batch) => batch.stats.active > 0)?.batch_id;
       setRecentBatches((last) => JSON.stringify(last) === JSON.stringify(batches) ? last : batches);
       setActiveTaskCount(response.active_task_count ?? 0);
       setActiveVideoIds(response.active_video_ids ?? []);
@@ -55,17 +58,26 @@ export function useTaskWorkspace() {
     return request;
   }, []);
 
-  const openBatch = useCallback(async (batchId: string) => {
+  const showBatch = useCallback(async (batchId: string) => {
     const version = ++navigation.current;
     setErrorMessage(null);
     const response = await readBatch(batchId);
     if (version !== navigation.current) return;
     setActiveBatch(response);
+    setSubmittedBatch((last) => last?.batch_id === batchId || (!last && response.stats.active) ? response : last);
     setIsWorkspaceOpen(true);
     const url = new URL(window.location.href);
     url.searchParams.set("batch", batchId);
     window.history.replaceState(null, "", url);
   }, [readBatch]);
+
+  const openBatch = async (batchId: string) => {
+    try {
+      await showBatch(batchId);
+    } catch {
+      setErrorMessage("暂时无法打开任务，请稍后再试。");
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -75,8 +87,16 @@ export function useTaskWorkspace() {
     const restore = async (remaining: number) => {
       try {
         await refreshList();
-        if (cancelled || initial !== navigation.current || !batchId) return;
-        const request = openBatch(batchId);
+        if (cancelled || initial !== navigation.current) return;
+        if (!batchId) {
+          // 刷新首页只恢复仍在运行的任务，不切走用户当前的页面。
+          if (latestActiveId.current) {
+            const latest = await readBatch(latestActiveId.current);
+            if (!cancelled && initial === navigation.current) setSubmittedBatch(latest);
+          }
+          return;
+        }
+        const request = showBatch(batchId);
         initial = navigation.current;
         await request;
       } catch {
@@ -93,11 +113,11 @@ export function useTaskWorkspace() {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [openBatch, refreshList]);
+  }, [showBatch, readBatch, refreshList]);
 
   useBatchPolling({
-    batch: activeBatch, single: activeSingleBatch, activeCount: activeTaskCount,
-    setBatch: setActiveBatch, setSingle: setActiveSingleBatch,
+    batch: activeBatch, submitted: submittedBatch, activeCount: activeTaskCount,
+    setBatch: setActiveBatch, setSubmitted: setSubmittedBatch,
     refreshList, readBatch, setErrorMessage
   });
 
@@ -115,6 +135,7 @@ export function useTaskWorkspace() {
       });
       navigation.current++;
       setActiveBatch(response);
+      setSubmittedBatch(response);
       setIsDialogOpen(false);
       setIsWorkspaceOpen(true);
       const url = new URL(window.location.href);
@@ -142,7 +163,7 @@ export function useTaskWorkspace() {
         context_settings: null
       });
       navigation.current++;
-      setActiveSingleBatch(response);
+      setSubmittedBatch(response);
       setIsWorkspaceOpen(false);
       void refreshList(true).catch(() => undefined);
       return response;
@@ -156,19 +177,19 @@ export function useTaskWorkspace() {
     }
   };
 
-  const runItemAction = async (kind: "cancel" | "retry", taskId: string) => {
-    if (!activeBatch) return;
+  const runItemAction = async (kind: "cancel" | "retry", taskId: string, id = activeBatch?.batch_id) => {
+    if (!id) return;
     if (busyTaskIds.has(taskId)) return;
     setBusyTaskIds((current) => new Set(current).add(taskId));
     setErrorMessage(null);
     try {
-      if (kind === "cancel") await apiClient.cancelTask(taskId, activeBatch.batch_id);
-      else await apiClient.retryTask(taskId, activeBatch.batch_id);
-      const id = activeBatch.batch_id;
+      if (kind === "cancel") await apiClient.cancelTask(taskId, id);
+      else await apiClient.retryTask(taskId, id);
       await inFlight.current.get(id)?.catch(() => undefined);
-      const [updated] = await Promise.all([readBatch(id), refreshList(true)]);
+      void refreshList(true).catch(() => undefined);
+      const updated = await readBatch(id);
       setActiveBatch((last) => last?.batch_id === id ? updated : last);
-      setActiveSingleBatch((last) => last?.batch_id === id ? updated : last);
+      setSubmittedBatch((last) => last?.batch_id === id ? updated : last);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "任务操作失败，请稍后重试。");
     } finally {
@@ -181,7 +202,7 @@ export function useTaskWorkspace() {
   };
 
   return {
-    activeBatch, activeSingleBatch, activeTaskCount, activeVideoIds, activeRecordKeys, busyTaskIds, errorMessage, isDialogOpen, isSubmitting,
+    activeBatch, submittedBatch, activeTaskCount, activeVideoIds, activeRecordKeys, busyTaskIds, errorMessage, isDialogOpen, isSubmitting,
     isWorkspaceOpen, recentBatches,
     closeDialog: () => !isSubmitting && setIsDialogOpen(false),
     closeWorkspace: () => {
@@ -196,8 +217,7 @@ export function useTaskWorkspace() {
     refreshList,
     submitSingle,
     submitBatch,
-    clearActiveSingleBatch: () => setActiveSingleBatch(null),
     cancelTask: (taskId: string) => runItemAction("cancel", taskId),
-    retryTask: (taskId: string) => runItemAction("retry", taskId)
+    retryTask: (taskId: string, batchId?: string) => runItemAction("retry", taskId, batchId)
   };
 }

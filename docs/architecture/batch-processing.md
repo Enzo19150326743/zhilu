@@ -20,7 +20,9 @@
 
 ## 状态与阶段
 
-执行状态为 `queued / running / waiting_retry / succeeded / failed / cancelled`，处理阶段为 `parse / download / recognize / correct / summarize / done`。批次统计由关联和任务状态实时派生，前端不自行累计。
+执行状态为 `queued / running / waiting_retry / succeeded / failed / cancelled`，处理阶段为 `parse / download / waiting_recognition / recognize / correct / summarize / done`。音频就绪后进入 `waiting_recognition`，取得识别名额后才进入 `recognize`。批次统计由关联和任务状态实时派生，前端不自行累计。
+
+输入框下方显示最近提交的任务。单条显示标题、阶段和查看或重试入口，批量返回首页后显示整批计数。浏览其他批次不替换最近提交的反馈。刷新首页时，从最近批次中恢复仍在处理的一批。
 
 取消只取消当前批次关联。最后一个有效关联取消时，尚未执行的任务进入取消终态；正在执行的步骤允许安全结束并保存结果，但不以取消删除已经生成的内容。重试保留成功检查点。
 

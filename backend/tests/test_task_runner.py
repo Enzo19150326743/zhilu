@@ -172,16 +172,31 @@ class TaskRunnerTests(unittest.TestCase):
                     store, poll_seconds=0.005, task_root=Path(directory).resolve() / "tasks"
                 )
                 runner._execution_lock = ExecutionLock(Path(directory) / "runner.lock")
+                stages = []
+
+                def recognize(_prepared):
+                    stages.append(store.get_batch(batch_id)["items"][0]["stage"])
+                    return recognized
+
                 with (
                     patch("app.services.task_runner.resolve_transcription_media", return_value=(detail.source_url, None, None)),
                     patch("app.services.task_runner.prepare_transcription_media", side_effect=prepare),
-                    patch("app.services.task_runner.recognize_transcription_media", return_value=recognized),
+                    patch("app.services.task_runner.recognize_transcription_media", side_effect=recognize),
                     patch("app.services.task_runner.finalize_transcription", return_value=response),
                     patch("app.services.processing_service.summarize_transcript", return_value=summary),
                     patch("app.services.task_runner.check_and_increment_rate_limit", return_value=SimpleNamespace(allowed=True)),
                 ):
-                    runner.start()
                     try:
+                        # 模拟另一条音频正在占用唯一的识别名额。
+                        with runner.recognition_slot:
+                            runner.start()
+                            deadline = time.monotonic() + 5
+                            while time.monotonic() < deadline:
+                                stage = store.get_batch(batch_id)["items"][0]["stage"]
+                                if stage in ("waiting_recognition", "recognize"):
+                                    stages.append(stage)
+                                    break
+                                time.sleep(0.01)
                         deadline = time.monotonic() + 10
                         while time.monotonic() < deadline:
                             snapshot = store.get_batch(batch_id)
@@ -197,6 +212,7 @@ class TaskRunnerTests(unittest.TestCase):
                 persisted = library_service.get_library_detail(detail.video.video_id)
 
             self.assertEqual(snapshot["stats"]["succeeded"], 1, snapshot["items"])
+            self.assertEqual(stages, ["waiting_recognition", "recognize"])
             self.assertEqual(len(persisted.transcript.segments), 1163)
             self.assertEqual(persisted.transcript.plain_text, transcript.plain_text)
             self.assertEqual(persisted.transcript.raw_plain_text, transcript.raw_plain_text)

@@ -76,7 +76,7 @@ test("从批量任务打开转写中的详情时只显示转写状态", async ({
         input_index: 0,
         result_available: true,
         source_url: needsTranscriptItem.source_url,
-        stage: "recognize",
+        stage: "waiting_recognition",
         status: "running",
         task_id: "processing-running-transcription",
         title: needsTranscriptItem.title,
@@ -113,8 +113,13 @@ test("从批量任务打开转写中的详情时只显示转写状态", async ({
   await page.goto("/");
 
   await page.getByRole("button", { name: "任务 · 1", exact: true }).click();
+  await expect(page.getByText("等待转写", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "查看", exact: true }).click();
 
+  await expect(page.getByText("等待转写", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "正在生成转写稿" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /导出转写全文/ })).toBeDisabled();
+  batchSnapshot.items[0].stage = "recognize";
   await expect(page.getByRole("heading", { name: "正在生成转写稿" })).toBeVisible();
   await expect(page.getByText("转写任务正在后台处理，完成后会自动更新当前内容。", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "生成转写稿", exact: true })).toHaveCount(0);

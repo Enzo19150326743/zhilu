@@ -191,6 +191,10 @@ test("首页可逐条提交并保留后台任务解析期间的新输入", async
   expect(submitted.map((body) => body.urls)).toEqual([[firstUrl], [secondUrl]]);
   expect(submitted[0].client_request_id).not.toBe(submitted[1].client_request_id);
   await expect(page.getByRole("button", { name: "任务 · 2", exact: true })).toBeVisible();
+  const feedback = page.getByRole("region", { name: "任务进度" });
+  await expect(feedback).toContainText("second-podcast");
+  await expect(feedback).toContainText("另有 1 条进行中");
+  await expect(feedback).not.toContainText("first-podcast");
   expect(browserErrors).toEqual([]);
 });
 

@@ -1,9 +1,10 @@
+import type { TranscriptionStatus } from "@/lib/task-display";
 import { FileAudio } from "lucide-react";
 
 interface TranscribeRequiredStateProps {
   canTranscribe: boolean;
   description: string;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   title: string;
   onTranscribe: () => void;
 }
@@ -11,11 +12,11 @@ interface TranscribeRequiredStateProps {
 export function TranscribeRequiredState({
   canTranscribe,
   description,
-  isTranscribing,
+  transcriptionStatus,
   title,
   onTranscribe
 }: TranscribeRequiredStateProps) {
-  const canShowAction = canTranscribe && !isTranscribing;
+  const canShowAction = canTranscribe && !transcriptionStatus;
 
   return (
     <section
@@ -25,15 +26,17 @@ export function TranscribeRequiredState({
       <div className="relative flex min-h-[220px] flex-col justify-between">
         <div>
           <span className="shadow-hard-sm inline-flex min-h-8 items-center rounded-[2px] border-2 border-[var(--line-ink)] bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--paper-raised)]">
-            {isTranscribing ? "正在转写" : "需要内容文本"}
+            {transcriptionStatus?.label ?? "需要内容文本"}
           </span>
           <h3 className="font-editorial mt-8 text-balance text-3xl font-bold tracking-normal text-[var(--ink)] sm:text-4xl">
-            {isTranscribing ? "正在生成转写稿" : title}
+            {transcriptionStatus?.waiting ? "等待处理" : transcriptionStatus ? "正在生成转写稿" : title}
           </h3>
           <p className="mt-4 max-w-xl text-pretty text-sm leading-7 text-[var(--ink-soft)] sm:text-base">
-            {isTranscribing
-              ? "转写任务正在后台处理，完成后会自动更新当前内容。"
-              : description}
+            {transcriptionStatus?.waiting
+              ? "任务已收到，轮到这条内容时会自动开始，无需重复提交。"
+              : transcriptionStatus
+                ? "转写任务正在后台处理，完成后会自动更新当前内容。"
+                : description}
           </p>
         </div>
 

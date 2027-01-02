@@ -1,7 +1,9 @@
 import { MediaUrlForm } from "./MediaUrlForm";
+import { TaskFeedback, type TaskFeedbackProps } from "./TaskFeedback";
 
 interface UrlInputProps {
   isSubmitting: boolean;
+  feedback: TaskFeedbackProps;
   value: string;
   errorMessage: string | null;
   onAnalyze: () => void;
@@ -11,6 +13,7 @@ interface UrlInputProps {
 
 export function UrlInput({
   isSubmitting,
+  feedback,
   value,
   errorMessage,
   onAnalyze,
@@ -36,6 +39,8 @@ export function UrlInput({
             处理设置或批量添加
           </button>
         ) : null}
+
+        <TaskFeedback {...feedback} />
 
         {errorMessage ? (
           <div className="shadow-hard-sm mt-4 rounded-[2px] border-2 border-[var(--line-ink)] bg-[var(--accent-soft)] px-4 py-3 text-sm text-[var(--ink)]">

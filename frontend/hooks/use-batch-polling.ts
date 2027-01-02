@@ -8,26 +8,26 @@ type SetBatch = Dispatch<SetStateAction<TaskBatchResponse | null>>;
 
 interface BatchPollingOptions {
   batch: TaskBatchResponse | null;
-  single: TaskBatchResponse | null;
+  submitted: TaskBatchResponse | null;
   activeCount: number;
   setBatch: SetBatch;
-  setSingle: SetBatch;
+  setSubmitted: SetBatch;
   refreshList: () => Promise<void>;
   readBatch: (id: string) => Promise<TaskBatchResponse>;
   setErrorMessage: Dispatch<SetStateAction<string | null>>;
 }
 
-const reconnect = "任务状态刷新失败，正在等待重连。";
+export const TASK_POLL_ERROR = "任务状态刷新失败，正在等待重连。";
 
 export function useBatchPolling({
-  batch, single, activeCount, setBatch, setSingle, readBatch, refreshList, setErrorMessage
+  batch, submitted, activeCount, setBatch, setSubmitted, readBatch, refreshList, setErrorMessage
 }: BatchPollingOptions) {
   const batchId = batch?.stats.active ? batch.batch_id : null;
-  const singleId = single?.stats.active ? single.batch_id : null;
+  const submittedId = submitted?.stats.active ? submitted.batch_id : null;
   // 列表可能先于详情返回。只要还在跟踪具体批次，计数归零不能取消同轮终态。
-  const active = !batchId && !singleId && activeCount > 0;
+  const active = !batchId && !submittedId && activeCount > 0;
   useEffect(() => {
-    const ids = new Set([batchId, singleId].filter((id): id is string => !!id));
+    const ids = new Set([batchId, submittedId].filter((id): id is string => !!id));
     let cancelled = false;
     let timer: number | undefined;
     let running = false;
@@ -42,14 +42,14 @@ export function useBatchPolling({
             current?.batch_id === id && JSON.stringify(current) !== JSON.stringify(next)
               ? next : current;
           setBatch(apply);
-          setSingle(apply);
+          setSubmitted(apply);
         }));
       }
       const settled = await Promise.allSettled(jobs);
       running = false;
       if (cancelled) return;
       const failed = settled.some((job) => job.status === "rejected");
-      setErrorMessage((last) => failed ? reconnect : last === reconnect ? null : last);
+      setErrorMessage((last) => failed ? TASK_POLL_ERROR : last === TASK_POLL_ERROR ? null : last);
       if (failed || active || ids.size) timer = window.setTimeout(poll, TASK_POLL_INTERVAL_MS);
     };
     const resume = () => {
@@ -64,5 +64,5 @@ export function useBatchPolling({
       if (timer) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [batchId, singleId, active, setBatch, setSingle, readBatch, refreshList, setErrorMessage]);
+  }, [batchId, submittedId, active, setBatch, setSubmitted, readBatch, refreshList, setErrorMessage]);
 }

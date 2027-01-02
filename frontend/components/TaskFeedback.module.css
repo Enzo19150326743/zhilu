@@ -1,0 +1,63 @@
+.feedback {
+  --signal: var(--accent-deep);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 16px;
+  margin-top: 16px;
+  padding: 8px 14px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--accent);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  animation: show 180ms ease-out;
+}
+
+.feedback[data-state="finished"] {
+  --signal: #34684b;
+  border-left-color: var(--signal);
+}
+
+.feedback[data-state="warning"] { background: var(--accent-soft); }
+
+.info, .status, .actions, .actions button {
+  display: flex;
+  align-items: center;
+}
+
+.info { min-width: 0; gap: 14px; }
+.status { flex-shrink: 0; gap: 8px; color: var(--signal); font-size: 15px; }
+.title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.title, .counts { color: var(--ink-soft); }
+.other { flex-shrink: 0; margin-left: auto; color: var(--muted-strong); font-size: 12px; }
+.actions { gap: 14px; }
+.actions button {
+  min-height: 36px;
+  gap: 4px;
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.actions button:hover { color: var(--accent-deep); text-decoration: underline; text-underline-offset: 3px; }
+.actions button:disabled { color: var(--muted); }
+.message { grid-column: 1 / -1; padding: 0 0 4px 25px; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+
+@keyframes show {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 639px), (min-width: 1024px) and (max-width: 1120px) {
+  .feedback { gap: 2px 8px; padding: 6px 10px 10px; }
+  .info { display: contents; }
+  .status { align-self: center; font-size: inherit; }
+  .other { margin-left: 0; }
+  .actions { grid-row: 1; grid-column: 2; gap: 10px; }
+  .title, .counts, .other, .message { grid-column: 1 / -1; padding-left: 25px; font-size: 13px; }
+}
+@media (max-width: 374px) {
+  .actions button svg { display: none; }
+  .feedback { font-size: 13px; }
+}

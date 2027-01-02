@@ -7,10 +7,12 @@ import { useLibrarySearch } from "@/hooks/use-library-search";
 import { useLibraryWorkspace } from "@/hooks/use-library-workspace";
 import { useSummaryWorkflow } from "@/hooks/use-summary-workflow";
 import { useTaskWorkspace } from "@/hooks/use-task-workspace";
+import { TASK_POLL_ERROR } from "@/hooks/use-batch-polling";
 import { useTranscribeWorkflow } from "@/hooks/use-transcribe-workflow";
 import { apiClient } from "@/lib/api";
 import { getMediaType, getTextSourceType } from "@/lib/media";
 import { parseBatchInput } from "@/lib/batch-input";
+import { isWaiting, taskLabel } from "@/lib/task-display";
 import { getLatestTaskForDetail, getSummaryMetaFromDetail, isParseResponse } from "@/lib/workbench-detail";
 import type {
   AppStatus,
@@ -89,11 +91,13 @@ export function useWorkbenchController() {
       : null;
   const activeSourceUrl =
     activeDetail && isParseResponse(activeDetail) ? activeDetail.source_url : null;
-  const activeSingleTask = taskWorkspace.activeSingleBatch?.items[0] ?? null;
+  const { submittedBatch } = taskWorkspace;
+  const activeSingleTask = submittedBatch?.stats.total === 1 ? submittedBatch.items[0] : null;
+  const [workbenchSubmissionId, setWorkbenchSubmissionId] = useState<string | null>(null);
   const isSubmitting = taskWorkspace.isSubmitting;
   const activeVideoIdsKey = [
     ...taskWorkspace.activeVideoIds, ...taskWorkspace.activeRecordKeys,
-    activeSingleTask?.task_id, activeSingleTask?.status,
+    ...(submittedBatch?.items.map((task) => task.task_id + task.status) ?? []),
     ...(taskWorkspace.activeBatch?.items.map((task) => task.task_id + task.status) ?? [])
   ].join("|");
   const observedActiveVideoIdsRef = useRef(activeVideoIdsKey);
@@ -171,7 +175,7 @@ export function useWorkbenchController() {
   }, [activeSingleTask?.updated_at, activeSingleTask?.task_id, activeSingleTask?.status,
       activeSingleTask?.source_url, activeSingleTask?.error_message, refreshLibraryItems]);
   const activePersistentDetailTask = getLatestTaskForDetail(activeDetail, [
-    activeSingleTask,
+    ...(submittedBatch?.items ?? []),
     ...(taskWorkspace.activeBatch?.items ?? [])
   ]);
   useTaskResultSync({
@@ -189,12 +193,11 @@ export function useWorkbenchController() {
     activeSummaryTask?.status === "running" ||
       (isPersistentDetailTaskActive && activePersistentDetailTask?.stage === "summarize")
   );
-  const isCurrentDetailTranscribing = Boolean(
-    activeTranscribeTask?.status === "running" ||
-      (isPersistentDetailTaskActive &&
-        activePersistentDetailTask &&
-        ["download", "recognize", "correct"].includes(activePersistentDetailTask.stage))
-  );
+  const transcriptionStatus = activeTranscribeTask?.status === "running"
+    ? { label: "正在转写", waiting: false }
+    : isPersistentDetailTaskActive && activePersistentDetailTask && !isCurrentDetailSummarizing
+      ? { label: taskLabel(activePersistentDetailTask), waiting: isWaiting(activePersistentDetailTask) }
+      : null;
   const activeSummaryErrorMessage =
     activeSummaryTask?.status === "error"
       ? (activeSummaryTask.errorMessage ?? null)
@@ -224,7 +227,7 @@ export function useWorkbenchController() {
       !activeDetail.is_placeholder &&
       !hasFullTranscript &&
       !isCurrentDetailSummarizing &&
-      !isCurrentDetailTranscribing
+      !transcriptionStatus
   );
   const summaryDisplayState: SummaryDisplayState = !activeDetail
     ? "empty"
@@ -258,7 +261,8 @@ export function useWorkbenchController() {
     setErrorMessage(null);
 
     try {
-      await taskWorkspace.submitSingle(trimmedUrl);
+      const batch = await taskWorkspace.submitSingle(trimmedUrl);
+      setWorkbenchSubmissionId(activeDetail ? batch.batch_id : null);
       // 只清空本次已提交的内容，保留请求期间用户填写的下一条链接。
       setUrl((currentUrl) => currentUrl.trim() === trimmedUrl ? "" : currentUrl);
     } catch (error) {
@@ -304,6 +308,7 @@ export function useWorkbenchController() {
     if (origin && search.search) search.submit();
     setOrigin(null);
     navigationVersion.current++;
+    setWorkbenchSubmissionId(null);
     setDetail(null);
     setActiveDemoId(null);
     setLoadingDemoId(null);
@@ -330,6 +335,7 @@ export function useWorkbenchController() {
       if (version !== navigationVersion.current) return;
       if (recordKey && recordKey !== response.record_key) throw new Error("档案标识不匹配，请刷新列表。");
       setDetail(response);
+      setWorkbenchSubmissionId(null);
       setActiveDemoId(null);
       setUrl(response.source_url);
       setSummaryGenerationMeta(getSummaryMetaFromDetail(response));
@@ -464,10 +470,22 @@ export function useWorkbenchController() {
     onRefresh: handleRefreshLibraryItems
   };
 
+  const feedback = {
+    batch: submittedBatch,
+    activeCount: taskWorkspace.activeTaskCount,
+    busyTaskIds: taskWorkspace.busyTaskIds,
+    reconnecting: taskWorkspace.errorMessage === TASK_POLL_ERROR,
+    onOpenBatch: taskWorkspace.openBatch,
+    onOpenResult: handleOpenTaskResult,
+    onRetry: taskWorkspace.retryTask
+  };
+  const inputError = errorMessage ?? (feedback.reconnecting || taskWorkspace.isDialogOpen
+    ? null : taskWorkspace.errorMessage);
   const homeWorkspaceProps = {
     heroProps: {
       demos,
-      errorMessage,
+      errorMessage: inputError,
+      feedback,
       isSubmitting,
       loadingDemoId,
       url,
@@ -488,7 +506,7 @@ export function useWorkbenchController() {
           canTranscribe,
           hasTranscript: hasUsableContentText,
           isSummarizing: isCurrentDetailSummarizing,
-          isTranscribing: isCurrentDetailTranscribing,
+          transcriptionStatus,
           mediaType: getMediaType(activeDetail.video),
           mindmapMarkdown: activeDetail.mindmap_markdown ?? null,
           mindmapMeta: activeDetail.mindmap_meta ?? null,
@@ -513,7 +531,8 @@ export function useWorkbenchController() {
         detail: activeDetail,
         onBack: handleGoHome,
         urlInputProps: {
-          errorMessage,
+          errorMessage: inputError,
+          feedback: { ...feedback, batch: submittedBatch?.batch_id === workbenchSubmissionId ? submittedBatch : null },
           isSubmitting,
           value: url,
           onAnalyze: handleAnalyze,
@@ -566,7 +585,7 @@ export function useWorkbenchController() {
     activeTaskCount: taskWorkspace.activeTaskCount,
     isTaskWorkspaceOpen: taskWorkspace.isWorkspaceOpen,
     onTasksClick: () => {
-      const firstBatchId = taskWorkspace.activeBatch?.batch_id ?? taskWorkspace.recentBatches[0]?.batch_id;
+      const firstBatchId = submittedBatch?.batch_id ?? taskWorkspace.recentBatches[0]?.batch_id ?? taskWorkspace.activeBatch?.batch_id;
       if (firstBatchId) void taskWorkspace.openBatch(firstBatchId);
       else taskWorkspace.openDialog();
     },
@@ -579,7 +598,7 @@ export function useWorkbenchController() {
       asrAvailable: asrStatus?.sensevoice_available ?? false,
       correctionAvailable: asrStatus?.correction_available ?? false,
       isOpen: isTranscribeSettingsOpen,
-      isTranscribing: isCurrentDetailTranscribing,
+      isTranscribing: !!transcriptionStatus,
       settings: pendingTranscribeSettings,
       onChange: setPendingTranscribeSettings,
       onClose: () => setIsTranscribeSettingsOpen(false),

@@ -107,7 +107,7 @@ rg "关键词" backend `
 - `frontend/components/LibrarySearch.tsx`、`hooks/use-library-search.ts`、`components/LocatedText.tsx`：跨档案搜索、请求取消和原文定位。
 - `frontend/components/VideoPreviewCard.tsx`：媒体预览卡片。
 - `frontend/components/FormatSelector.tsx`：格式列表和下载入口。
-- `frontend/components/AiTabs.tsx`：总结、导图、问答、原文 Tab 容器；持有共享的“我的整理”状态和稳定导出入口。
+- `frontend/components/AiTabs.tsx`：总结、导图、问答、原文共用的标签栏，管理“我的整理”状态、全文 TXT 和知识稿 Markdown 导出。
 - `frontend/components/SummaryTab.tsx`：结构化总结、观点原文依据预览／固定面板和就地追问入口。
 - `frontend/components/SafeMarkdown.tsx`：结构化分析使用的安全轻量 Markdown 渲染。
 - `frontend/components/MindmapTab.tsx` 负责导图加载状态、全屏、重置和清理。
@@ -119,6 +119,7 @@ rg "关键词" backend `
 - `frontend/components/TranscribeSettingsPanel.tsx`：生成转写稿前的节目结构、内容标签和说话人辅助设置。
 - `frontend/components/TranscribeSettingsDialog.tsx`：所有生成 AI 转写稿入口共用的转写设置确认弹窗。
 - `frontend/components/TranscribeTaskToasts.tsx`：解析、总结、转写后台任务提示。
+- `frontend/components/TaskFeedback.tsx`：首页和工作台输入框下方的任务进度。与批量任务页共用 `frontend/lib/task-display.ts` 的阶段文案。
 - `frontend/components/BatchAddDialog.tsx`：多链接提取、去重和可展开的处理设置，统一提交内容提炼任务。
 - `frontend/components/BatchWorkspace.tsx`：批次统计、最近批次、任务筛选、单项取消/重试与结果回看。
 - `frontend/components/Header.tsx`：顶部导航和品牌区。

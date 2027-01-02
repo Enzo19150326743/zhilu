@@ -1,14 +1,18 @@
+import type { TranscriptionStatus } from "@/lib/task-display";
 import {
   BrainCircuit,
+  Check,
   FileDown,
+  FileText,
   GitFork,
   Loader2,
   MessageSquareText,
   ScrollText
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { repairDraftIds, resolveDraftMatch } from "@/lib/draft-identity";
 import { useTranscriptNoteWorkflow } from "@/hooks/use-transcript-note-workflow";
+import { downloadTextFile, getTextSourceSlug, sanitizeFilename } from "@/lib/transcript-workbench";
 import type {
   LibraryMatch,
   MindmapMeta,
@@ -33,7 +37,7 @@ interface AiTabsProps {
   canTranscribe: boolean;
   hasTranscript: boolean;
   isSummarizing: boolean;
-  isTranscribing: boolean;
+  transcriptionStatus: TranscriptionStatus;
   mediaType?: string | null;
   mindmapMarkdown: string | null;
   mindmapMeta?: MindmapMeta | null;
@@ -66,6 +70,45 @@ const tabs: Array<{
   { key: "transcript", label: "内容文本", icon: ScrollText }
 ];
 
+const exportButton = "ink-block inline-flex h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] bg-[var(--accent)] px-1 text-xs font-bold text-white hover:bg-[var(--accent-deep)] disabled:cursor-not-allowed disabled:bg-[var(--paper-deep)] disabled:text-[var(--muted-strong)] sm:gap-1.5 sm:px-2 sm:text-[13px] [&>svg]:shrink-0";
+
+function TextExport({ transcript, textSourceType, videoTitle }: Pick<AiTabsProps, "transcript" | "textSourceType" | "videoTitle">) {
+  const [downloaded, setDownloaded] = useState(false);
+  useEffect(() => {
+    if (!downloaded) return;
+    const timer = window.setTimeout(() => setDownloaded(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [downloaded]);
+
+  const text = transcript?.plain_text;
+  const label = !text ? "导出转写全文"
+    : textSourceType === "shownotes" ? "导出公开笔记"
+    : textSourceType === "curated_excerpt" ? "导出精选摘录"
+    : textSourceType === "subtitle" ? "导出字幕全文"
+    : "导出转写全文";
+  const onDownload = () => {
+    if (!text) return;
+    const base = sanitizeFilename(videoTitle ?? "zhilu-content-text");
+    downloadTextFile(`${base}-${getTextSourceSlug(textSourceType)}.txt`, text, "text/plain;charset=utf-8");
+    setDownloaded(true);
+  };
+  const Icon = downloaded ? Check : FileText;
+
+  return (
+    <button
+      className={exportButton}
+      disabled={!text}
+      title={text ? `${label} (.txt)` : "全文生成后即可导出"}
+      type="button"
+      onClick={onDownload}
+    >
+      <Icon className="hidden h-4 w-4 min-[400px]:block" aria-hidden="true" />
+      <span aria-live="polite">{downloaded ? "已发起下载" : label}</span>
+      <span className="mono text-[11px] font-medium">.txt</span>
+    </button>
+  );
+}
+
 export function AiTabs({
   activeTab,
   searchHit,
@@ -74,7 +117,7 @@ export function AiTabs({
   canTranscribe,
   hasTranscript,
   isSummarizing,
-  isTranscribing,
+  transcriptionStatus,
   mediaType,
   mindmapMarkdown,
   mindmapMeta,
@@ -119,10 +162,10 @@ export function AiTabs({
 
   return (
     <section className="min-w-0 rounded-[2px] border-2 border-[var(--line-ink)] bg-[var(--paper-raised)] p-4 sm:p-7">
-      <div className="sticky top-[4.75rem] z-20 -mx-4 -mt-4 flex items-end gap-3 border-b-2 border-[var(--line-ink)] bg-[var(--paper)] px-4 pb-3 pt-4 sm:-mx-7 sm:-mt-7 sm:px-7 sm:pt-5">
+      <div className="sticky top-[4.75rem] z-20 -mx-4 -mt-4 flex flex-col gap-2 border-b-2 border-[var(--line-ink)] bg-[var(--paper)] px-3 pb-3 pt-3 sm:-mx-7 sm:-mt-7 sm:px-7 sm:pt-5 lg:flex-row lg:items-center lg:justify-between">
         <div
           aria-label="知识稿内容视图"
-          className="grid min-w-0 flex-1 grid-cols-2 gap-1 sm:flex sm:gap-2 sm:overflow-x-auto"
+          className="flex min-w-0 justify-between gap-0.5 sm:justify-start sm:gap-2"
           role="tablist"
         >
         {tabs.map((tab, tabIndex) => {
@@ -132,7 +175,7 @@ export function AiTabs({
           return (
             <button
               aria-selected={isActive}
-              className={`group inline-flex min-h-10 shrink-0 items-center justify-center border-2 px-2 py-2 text-sm transition-colors duration-150 sm:justify-start sm:px-3 ${
+              className={`group inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap border-2 px-1 py-2 text-xs transition-colors duration-150 min-[375px]:text-sm sm:px-3 ${
                 isActive
                   ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--paper-raised)]"
                   : "border-transparent font-medium text-[var(--muted-strong)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
@@ -165,22 +208,32 @@ export function AiTabs({
           );
         })}
         </div>
-        <button
-          className="ink-block inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[2px] bg-[var(--accent)] px-3 text-xs font-bold text-white hover:bg-[var(--accent-deep)] disabled:cursor-not-allowed disabled:bg-[var(--paper-deep)] disabled:text-[var(--muted)]"
-          aria-label={noteWorkflow.isExportingNote ? "导出中" : "导出知识稿"}
-          disabled={!sourceUrl || noteWorkflow.isExportingNote}
-          type="button"
-          onClick={() => void noteWorkflow.handleExportObsidianNote()}
+        <div
+          aria-label="导出内容"
+          className="grid grid-cols-2 gap-2 sm:w-[22rem] sm:gap-3 sm:self-start lg:shrink-0 lg:self-center"
+          role="group"
         >
-          {noteWorkflow.isExportingNote ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <FileDown className="h-4 w-4" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">
+          <TextExport
+            transcript={hasTranscript ? transcript : null}
+            textSourceType={textSourceType}
+            videoTitle={videoTitle}
+          />
+          <button
+            className={exportButton}
+            aria-label={noteWorkflow.isExportingNote ? "导出中" : "导出知识稿"}
+            disabled={!sourceUrl || noteWorkflow.isExportingNote}
+            type="button"
+            onClick={() => void noteWorkflow.handleExportObsidianNote()}
+          >
+            {noteWorkflow.isExportingNote ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileDown className="hidden h-4 w-4 min-[400px]:block" aria-hidden="true" />
+            )}
             {noteWorkflow.isExportingNote ? "导出中" : "导出知识稿"}
-          </span>
-        </button>
+            <span className="mono text-[11px] font-medium" aria-hidden="true">.md</span>
+          </button>
+        </div>
       </div>
 
       {noteWorkflow.draftMessage || noteWorkflow.draftErrorMessage ? (
@@ -206,7 +259,7 @@ export function AiTabs({
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}
             isSummarizing={isSummarizing}
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             mediaType={mediaType}
             summary={summary}
             summaryDisplayState={summaryDisplayState}
@@ -224,7 +277,7 @@ export function AiTabs({
           <MindmapTab
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             mindmapMarkdown={mindmapMarkdown}
             mindmapMeta={mindmapMeta}
             summaryDisplayState={summaryDisplayState}
@@ -237,7 +290,7 @@ export function AiTabs({
           <QaTab
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             mediaType={mediaType}
             sourceUrl={sourceUrl}
             summary={visibleSummary}
@@ -257,14 +310,13 @@ export function AiTabs({
             onBackToSearch={onBackToSearch}
             canTranscribe={canTranscribe}
             hasTranscript={hasTranscript}
-            isTranscribing={isTranscribing}
+            transcriptionStatus={transcriptionStatus}
             mediaType={mediaType}
             noteWorkflow={noteWorkflow}
             sourceUrl={sourceUrl}
             transcribeErrorMessage={transcribeErrorMessage}
             textSourceType={textSourceType}
             transcript={transcript}
-            videoTitle={videoTitle}
             onTranscribe={onTranscribe}
           />
         ) : null}
